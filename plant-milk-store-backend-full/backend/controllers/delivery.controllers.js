@@ -1,13 +1,17 @@
 import { DeliveryBoy } from "../models/deliveryProfile.model.js";
 import { Order } from "../models/order.model.js";
 import { User } from "../models/user.model.js";
+import { createNotification } from "../utils/createNotification.js";
 
 // Get Delivery Boy Profile
 export const getDeliveryBoyProfile = async (req, res) => {
   const userId = req.userId;
 
   try {
-    const deliveryBoy = await DeliveryBoy.findOne({ userId }).populate(
+    const deliveryBoy = await DeliveryBoy.findOne({
+      userId,
+      status: "active",
+    }).populate(
       "userId",
       "email username"
     );
@@ -44,6 +48,12 @@ export const createDeliveryBoyProfile = async (req, res) => {
   const { userId } = req.params;
 
   try {
+    if (userId !== req.userId) {
+      return res
+        .status(403)
+        .json({ success: false, message: "You can only create your own profile" });
+    }
+
     const user = await User.findById(userId);
     // Check if the user is a delivery boy
     if (!user || user.role !== "delivery_boy") {
@@ -91,10 +101,20 @@ export const createDeliveryBoyProfile = async (req, res) => {
 // Update Delivery Boy Profile
 export const updateDeliveryBoyProfile = async (req, res) => {
   const userId = req.userId;
-  const { fullName, mobile, vehicleDetails, isAvailable, location } = req.body;
+  const { fullName, mobile, vehicleDetails, location } = req.body;
 
   try {
-    const deliveryBoy = await DeliveryBoy.findOne({ userId });
+    if (typeof req.body.isAvailable !== "undefined") {
+      return res.status(400).json({
+        success: false,
+        message: "Use the availability action to change your availability",
+      });
+    }
+
+    const deliveryBoy = await DeliveryBoy.findOne({
+      userId,
+      status: "active",
+    });
     if (!deliveryBoy) {
       return res
         .status(404)
@@ -104,9 +124,25 @@ export const updateDeliveryBoyProfile = async (req, res) => {
     if (fullName) deliveryBoy.fullName = fullName;
     if (mobile) deliveryBoy.mobile = mobile;
     if (vehicleDetails) deliveryBoy.vehicleDetails = vehicleDetails;
-    if (typeof isAvailable !== "undefined")
-      deliveryBoy.isAvailable = isAvailable;
-    if (location) deliveryBoy.location.coordinates = location;
+    if (location !== undefined) {
+      if (
+        !Array.isArray(location) ||
+        location.length !== 2 ||
+        !location.every((coordinate) => Number.isFinite(Number(coordinate))) ||
+        Number(location[0]) < -180 ||
+        Number(location[0]) > 180 ||
+        Number(location[1]) < -90 ||
+        Number(location[1]) > 90
+      ) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid delivery coordinates" });
+      }
+      deliveryBoy.location = {
+        type: "Point",
+        coordinates: location.map(Number),
+      };
+    }
 
     await deliveryBoy.save();
 
@@ -122,18 +158,34 @@ export const updateDeliveryBoyProfile = async (req, res) => {
 
 // Get Assigned Orders
 export const getAssignedOrders = async (req, res) => {
-  const deliveryBoyId = req.userId; // Assuming middleware sets this from JWT
-
   try {
-    // Fetch orders that are "Pending" (unassigned) or assigned to this delivery boy
+    const deliveryBoy = await DeliveryBoy.findOne({
+      userId: req.userId,
+      status: "active",
+    });
+    if (!deliveryBoy) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Delivery boy profile not found" });
+    }
+
     const orders = await Order.find({
       $or: [
-        { status: "Pending" }, // Available for any delivery boy
-        { deliveryBoyId, status: { $in: ["Assigned", "Out for Delivery"] } }, // Assigned to this delivery boy
+        {
+          status: "Pending",
+          paymentStatus: "Paid",
+          deliveryBoyId: null,
+        },
+        {
+          deliveryBoyId: deliveryBoy._id,
+          status: {
+            $in: ["Assigned", "Out for Delivery", "Delivered"],
+          },
+        },
       ],
-    }).populate("userId", "name mobile");
-
-    console.log("Orders for Delivery Boy:", orders); // Debug log
+    })
+      .sort({ createdAt: -1 })
+      .populate("userId", "name mobile");
 
     res.status(200).json({
       success: true,
@@ -144,12 +196,16 @@ export const getAssignedOrders = async (req, res) => {
         deliveryAddress: order.deliveryAddress,
         status: order.status,
         createdAt: order.createdAt,
-        customerName: order.userId?.name || "Unknown",
-        customerMobile: order.userId?.mobile || "N/A",
+        deliveredAt: order.deliveredAt,
+        deliverySlot: order.deliverySlot,
+        customerName:
+          order.userId?.name || order.deliveryAddress.fullName || "Customer",
+        customerMobile:
+          order.userId?.mobile || order.deliveryAddress.mobile || "",
       })),
     });
   } catch (error) {
-    console.error("Error in getAssignedOrders:", error);
+    console.error("Error fetching delivery orders:", error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -157,41 +213,101 @@ export const getAssignedOrders = async (req, res) => {
 // Accept an Order
 export const acceptOrder = async (req, res) => {
   const { orderId } = req.body;
-  const deliveryBoyId = req.userId;
+  let reservedDeliveryBoyId;
 
   try {
-    const order = await Order.findById(orderId);
-    console.log("Order Found:", order); // Debug log
-
-    if (!order) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Order not found" });
-    }
-    if (order.status !== "Pending") {
-      return res
-        .status(400)
-        .json({ success: false, message: "Order is not available to accept" });
-    }
-    if (
-      order.deliveryBoyId &&
-      order.deliveryBoyId.toString() !== deliveryBoyId.toString()
-    ) {
-      return res.status(403).json({
+    const deliveryBoy = await DeliveryBoy.findOneAndUpdate(
+      {
+        userId: req.userId,
+        status: "active",
+        isAvailable: true,
+      },
+      { $set: { isAvailable: false } },
+      { new: true },
+    );
+    if (!deliveryBoy) {
+      return res.status(409).json({
         success: false,
-        message: "Order already assigned to another delivery boy",
+        message: "No available delivery profile found",
+      });
+    }
+    reservedDeliveryBoyId = deliveryBoy._id;
+
+    const assignedAt = new Date();
+    const order = await Order.findOneAndUpdate(
+      {
+        _id: orderId,
+        status: "Pending",
+        paymentStatus: "Paid",
+        deliveryBoyId: null,
+      },
+      {
+        $set: {
+          deliveryBoyId: deliveryBoy._id,
+          status: "Assigned",
+          assignedAt,
+        },
+        $push: {
+          statusHistory: {
+            status: "Assigned",
+            changedBy: req.userId,
+            changedAt: assignedAt,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!order) {
+      await DeliveryBoy.updateOne(
+        { _id: deliveryBoy._id, status: "active", isAvailable: false },
+        { $set: { isAvailable: true } },
+      );
+      reservedDeliveryBoyId = null;
+      return res.status(409).json({
+        success: false,
+        message: "Order is no longer available to accept",
       });
     }
 
-    order.deliveryBoyId = deliveryBoyId;
-    order.status = "Assigned";
-    order.assignedAt = new Date();
-    await order.save();
-
-    console.log("Order Accepted:", order); // Debug log
+    reservedDeliveryBoyId = null;
+    void Promise.all([
+      createNotification({
+        io: req.io,
+        userId: order.userId,
+        title: "Delivery partner assigned",
+        message: "A delivery partner has accepted your order.",
+        type: "order",
+        data: { orderId: String(order._id), status: order.status },
+      }),
+      createNotification({
+        io: req.io,
+        userId: req.userId,
+        title: "Delivery accepted",
+        message: `You accepted order ${order._id}.`,
+        type: "delivery",
+        data: { orderId: String(order._id), status: order.status },
+      }),
+    ]);
     res.status(200).json({ success: true, message: "Order accepted", order });
   } catch (error) {
-    console.error("Error in acceptOrder:", error);
+    console.error("Error accepting order:", error);
+    if (reservedDeliveryBoyId) {
+      try {
+        await DeliveryBoy.updateOne(
+          {
+            _id: reservedDeliveryBoyId,
+            status: "active",
+            isAvailable: false,
+          },
+          { $set: { isAvailable: true } },
+        );
+      } catch (availabilityError) {
+        console.error(
+          "Failed to restore delivery availability:",
+          availabilityError,
+        );
+      }
+    }
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -199,33 +315,83 @@ export const acceptOrder = async (req, res) => {
 // Update Order Status and Location
 export const updateOrderStatus = async (req, res) => {
   const { orderId, status, coordinates } = req.body;
-  const deliveryBoyId = req.userId;
 
   try {
-    const order = await Order.findById(orderId);
-    console.log("Order Before Update:", order);
-
-    if (!order)
+    const deliveryBoy = await DeliveryBoy.findOne({
+      userId: req.userId,
+      status: "active",
+    });
+    if (!deliveryBoy) {
       return res
         .status(404)
-        .json({ success: false, message: "Order not found" });
-    if (order.deliveryBoyId.toString() !== deliveryBoyId.toString()) {
-      return res
-        .status(403)
-        .json({ success: false, message: "Order not assigned to you" });
+        .json({ success: false, message: "Delivery boy profile not found" });
     }
-    if (!["Assigned", "Out for Delivery", "Delivered"].includes(status)) {
+
+    const order = await Order.findOne({
+      _id: orderId,
+      deliveryBoyId: deliveryBoy._id,
+    });
+    if (!order) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Assigned order not found" });
+    }
+
+    const validUpdate =
+      (order.status === "Assigned" && status === "Out for Delivery") ||
+      (order.status === "Out for Delivery" &&
+        ["Out for Delivery", "Delivered"].includes(status));
+    if (!validUpdate) {
       return res
         .status(400)
-        .json({ success: false, message: "Invalid status" });
+        .json({ success: false, message: "Invalid order status transition" });
+    }
+    if (
+      coordinates &&
+      (!Array.isArray(coordinates) ||
+        coordinates.length !== 2 ||
+        coordinates.some((coordinate) => !Number.isFinite(Number(coordinate))))
+    ) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid delivery coordinates" });
     }
 
+    const statusChanged = order.status !== status;
     order.status = status;
-    if (coordinates) order.location.coordinates = coordinates;
-    if (status === "Delivered") order.deliveredAt = new Date();
+    if (coordinates) {
+      order.location = { type: "Point", coordinates };
+    }
+    if (statusChanged) {
+      const changedAt = new Date();
+      order.statusHistory.push({
+        status,
+        changedBy: req.userId,
+        changedAt,
+      });
+      if (status === "Delivered") order.deliveredAt = changedAt;
+    }
     await order.save();
 
-    console.log("Order After Update:", order);
+    if (status === "Delivered" && statusChanged) {
+      deliveryBoy.isAvailable = true;
+      deliveryBoy.totalDeliveries += 1;
+      await deliveryBoy.save();
+    }
+
+    if (statusChanged) {
+      void createNotification({
+        io: req.io,
+        userId: order.userId,
+        title: status === "Delivered" ? "Order delivered" : "Order on its way",
+        message:
+          status === "Delivered"
+            ? `Your order ${order._id} has been delivered.`
+            : `Your order ${order._id} is now out for delivery.`,
+        type: "order",
+        data: { orderId: String(order._id), status },
+      });
+    }
 
     res.status(200).json({
       success: true,
@@ -233,11 +399,11 @@ export const updateOrderStatus = async (req, res) => {
       order: {
         orderId: order._id,
         status: order.status,
-        coordinates: order.location.coordinates,
+        coordinates: order.location?.coordinates,
       },
     });
   } catch (error) {
-    console.error("Error in updateOrderStatus:", error);
+    console.error("Error updating delivery status:", error);
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -248,7 +414,10 @@ export const getEarnings = async (req, res) => {
   console.log(userId);
 
   try {
-    const deliveryBoy = await DeliveryBoy.findOne({ userId });
+    const deliveryBoy = await DeliveryBoy.findOne({
+      userId,
+      status: "active",
+    });
     if (!deliveryBoy) {
       return res
         .status(404)
@@ -272,11 +441,27 @@ export const toggleAvailability = async (req, res) => {
   const userId = req.userId;
   
   try {
-    const deliveryBoy = await DeliveryBoy.findOne({ userId });
+    const deliveryBoy = await DeliveryBoy.findOne({
+      userId,
+      status: "active",
+    });
     if (!deliveryBoy) {
       return res
         .status(404)
         .json({ success: false, message: "Delivery boy profile not found" });
+    }
+
+    if (!deliveryBoy.isAvailable) {
+      const activeOrder = await Order.exists({
+        deliveryBoyId: deliveryBoy._id,
+        status: { $in: ["Assigned", "Out for Delivery"] },
+      });
+      if (activeOrder) {
+        return res.status(409).json({
+          success: false,
+          message: "Complete your active delivery before becoming available",
+        });
+      }
     }
 
     deliveryBoy.isAvailable = !deliveryBoy.isAvailable;
@@ -297,17 +482,16 @@ export const toggleAvailability = async (req, res) => {
 // fetch All Delivery Boys
 export const fetchAllDeliveryBoy = async (req, res) => {
   try {
-    const deliveryBoys = await DeliveryBoy.find().populate(
-      "userId",
-      "name email"
-    );
+    const deliveryBoys = await DeliveryBoy.find({
+      status: { $ne: "inactive" },
+    }).populate("userId", "name email isBlocked");
     res.status(200).json({ success: true, deliveryBoys });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const bolckToggleDeliveryBoy = async (req, res) => {
+export const blockToggleDeliveryBoy = async (req, res) => {
   try {
     const { userId } = req.params;
     const deliveryBoy = await DeliveryBoy.findOne({ userId }).populate(
@@ -319,6 +503,21 @@ export const bolckToggleDeliveryBoy = async (req, res) => {
         .json({ success: false, message: "Delivery boy not found" });
     }
     const user = deliveryBoy.userId;
+    if (!user.isBlocked) {
+      const activeOrder = await Order.exists({
+        deliveryBoyId: deliveryBoy._id,
+        status: { $in: ["Assigned", "Out for Delivery"] },
+      });
+      if (activeOrder) {
+        return res.status(409).json({
+          success: false,
+          message: "Reassign active orders before blocking this delivery boy",
+        });
+      }
+
+      deliveryBoy.isAvailable = false;
+      await deliveryBoy.save();
+    }
     user.isBlocked = !user.isBlocked; // Toggle block status
     await user.save();
     res.status(200).json({
@@ -326,6 +525,48 @@ export const bolckToggleDeliveryBoy = async (req, res) => {
       message: `Delivery boy ${
         user.isBlocked ? "blocked" : "unblocked"
       } successfully`,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteDeliveryBoy = async (req, res) => {
+  try {
+    const deliveryBoy = await DeliveryBoy.findOne({ userId: req.params.userId });
+    if (!deliveryBoy) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Delivery boy not found" });
+    }
+
+    const activeOrder = await Order.exists({
+      deliveryBoyId: deliveryBoy._id,
+      status: { $in: ["Assigned", "Out for Delivery"] },
+    });
+    if (activeOrder) {
+      return res.status(409).json({
+        success: false,
+        message: "Reassign active orders before deactivating this delivery boy",
+      });
+    }
+
+    const user = await User.findById(req.params.userId);
+    if (!user) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Delivery boy account not found" });
+    }
+
+    user.isBlocked = true;
+    await user.save();
+    deliveryBoy.status = "inactive";
+    deliveryBoy.isAvailable = false;
+    await deliveryBoy.save();
+
+    res.status(200).json({
+      success: true,
+      message: "Delivery boy deactivated successfully",
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

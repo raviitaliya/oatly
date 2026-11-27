@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useProductStore } from "@/store/Store";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -35,8 +35,6 @@ import {
   ShoppingCart,
   CheckCircle,
   XCircle,
-  Settings,
-  Bell,
   LogOut,
   Mail,
 } from "lucide-react";
@@ -45,19 +43,21 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useForm } from "react-hook-form";
 import Error from "./Error";
+import ProductReviewForm from "@/components/ProductReviewForm";
 
 function MyOrders() {
   const {
     fetchOrders,
     orders,
     cancelOrder,
-    earning,
     fetchUser,
     user,
     updateUser,
     loading,
     error,
     logOut,
+    myReviews,
+    fetchMyReviews,
   } = useProductStore();
 
   const [activeSection, setActiveSection] = useState("profile");
@@ -66,29 +66,38 @@ function MyOrders() {
   useEffect(() => {
     fetchUser();
     fetchOrders();
-  }, [fetchUser, fetchOrders]);
+    fetchMyReviews();
+  }, [fetchUser, fetchOrders, fetchMyReviews]);
 
   useEffect(() => {
     console.log("Current orders state:", orders);
-    console.log("get earning",earning);
-    
   }, [orders]);
 
   const currentOrders = orders.filter((order) =>
-    ["Pending", "Assigned", "Out for Delivery"].includes(order.status)
+    [
+      "Pending Payment",
+      "Pending",
+      "Confirmed",
+      "Processing",
+      "Packed",
+      "Assigned",
+      "Out for Delivery",
+    ].includes(order.status)
   );
   const deliveredOrders = orders.filter((order) => order.status === "Delivered");
-  const cancelledOrders = orders.filter((order) => order.status === "Cancelled");
+  const cancelledOrders = orders.filter((order) =>
+    ["Cancelled", "Failed", "Refunded", "Returned"].includes(order.status)
+  );
 
   const form = useForm({
     defaultValues: {
       name: user?.name || "",
       mobile: user?.mobile || "",
-      address1: user?.deliveryAddress?.address1 || "",
-      address2: user?.deliveryAddress?.address2 || "",
-      city: user?.deliveryAddress?.city || "",
-      state: user?.deliveryAddress?.state || "",
-      zipcode: user?.deliveryAddress?.zipcode || "",
+      address1: user?.address1 || "",
+      address2: user?.address2 || "",
+      city: user?.city || "",
+      state: user?.state || "",
+      zipcode: user?.zipcode || "",
     },
   });
 
@@ -97,30 +106,31 @@ function MyOrders() {
       form.reset({
         name: user.name || "",
         mobile: user.mobile || "",
-        address1: user.deliveryAddress?.address1 || "",
-        address2: user.deliveryAddress?.address2 || "",
-        city: user.deliveryAddress?.city || "",
-        state: user.deliveryAddress?.state || "",
-        zipcode: user.deliveryAddress?.zipcode || "",
+        address1: user.address1 || "",
+        address2: user.address2 || "",
+        city: user.city || "",
+        state: user.state || "",
+        zipcode: user.zipcode || "",
       });
     }
   }, [user, form]);
 
-  const onSubmit = (data) => {
-    const updatedUser = {
+  const onSubmit = async (data) => {
+    const updatedUser = await updateUser({
       name: data.name,
       mobile: data.mobile,
-      deliveryAddress: {
-        address1: data.address1,
-        address2: data.address2,
-        city: data.city,
-        state: data.state,
-        zipcode: data.zipcode,
-      },
-    };
-    console.log("Updating user with:", updatedUser);
-    updateUser(updatedUser);
-    setShowProfileForm(false);
+      address1: data.address1,
+      address2: data.address2,
+      city: data.city,
+      state: data.state,
+      country: user?.country || "India",
+      zipcode: data.zipcode,
+      primaryMobile: user?.primaryMobile || data.mobile,
+    });
+
+    if (updatedUser) {
+      setShowProfileForm(false);
+    }
   };
 
   const statusVariants = {
@@ -171,7 +181,7 @@ function MyOrders() {
               onClick={() => setActiveSection("cancelled")}
             >
               <XCircle className="mr-2 h-4 w-4" />
-              Cancelled Orders
+              Closed Orders
             </Button>
             <Separator className="my-2" />
             
@@ -371,11 +381,10 @@ function MyOrders() {
                         <div className="flex items-start flex-wrap">
                           <Home className="h-4 w-4 mr-2 mt-1 text-gray-500" />
                           <div className="break-words">
-                            <p>{user?.deliveryAddress?.address1 || "No address specified"},</p>
-                            {user?.deliveryAddress?.city && (
+                            <p>{user?.address1 || "No address specified"},</p>
+                            {user?.city && (
                               <p>
-                                {user.deliveryAddress.city}, {user.deliveryAddress.state}{" "}
-                                {user.deliveryAddress.zipcode}
+                                {user.city}, {user.state} {user.zipcode}
                               </p>
                             )}
                           </div>
@@ -413,7 +422,7 @@ function MyOrders() {
                     <Card className="bg-red-50">
                       <CardContent className="p-4 flex justify-between items-center">
                         <div>
-                          <p className="text-sm text-gray-500">Cancelled Orders</p>
+                          <p className="text-sm text-gray-500">Closed Orders</p>
                           <p className="text-2xl font-bold">{cancelledOrders.length}</p>
                         </div>
                         <XCircle className="h-6 w-6 text-red-500" />
@@ -513,7 +522,7 @@ function MyOrders() {
                                     {order.deliveryAddress?.address1}, {order.deliveryAddress?.city}
                                   </p>
                                 </div>
-                                {order.status === "Pending" && (
+                                {["Pending Payment", "Pending"].includes(order.status) && (
                                   <Button
                                     variant="destructive"
                                     size="sm"
@@ -627,14 +636,41 @@ function MyOrders() {
                         <div>
                           <p className="font-medium text-sm mb-2">Order Items:</p>
                           <div className="space-y-2 text-xs">
-                            {order.items.map((item, index) => (
-                              <div key={index} className="flex justify-between items-center">
-                                <span className="truncate flex-1">{item.productName}</span>
-                                <span className="font-medium flex-shrink-0 ml-2">
-                                  ₹{item.price} x {item.quantity}
-                                </span>
-                              </div>
-                            ))}
+                            {order.items.map((item, index) => {
+                              const productId = String(
+                                item.productId?._id || item.productId || ""
+                              );
+                              const review = myReviews.find(
+                                (existingReview) =>
+                                  String(existingReview.orderId) ===
+                                    String(order.orderId) &&
+                                  String(existingReview.productId) === productId
+                              );
+
+                              return (
+                                <div
+                                  key={`${order.orderId}-${productId || index}`}
+                                  className="border-b pb-3 last:border-b-0"
+                                >
+                                  <div className="flex justify-between items-center">
+                                    <span className="truncate flex-1">
+                                      {item.productName}
+                                    </span>
+                                    <span className="font-medium flex-shrink-0 ml-2">
+                                      ₹{item.price} x {item.quantity}
+                                    </span>
+                                  </div>
+                                  {productId && (
+                                    <ProductReviewForm
+                                      productId={productId}
+                                      productName={item.productName}
+                                      orderId={order.orderId}
+                                      review={review}
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       </CardContent>
@@ -645,7 +681,7 @@ function MyOrders() {
             </motion.div>
           )}
 
-          {/* Cancelled Orders Section */}
+          {/* Closed Orders Section */}
           {activeSection === "cancelled" && !loading && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
@@ -653,9 +689,9 @@ function MyOrders() {
               transition={{ duration: 0.5 }}
             >
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6">
-                <h1 className="text-2xl sm:text-3xl font-bold mb-2 sm:mb-0">Cancelled Orders</h1>
+                <h1 className="text-2xl sm:text-3xl font-bold mb-2 sm:mb-0">Closed Orders</h1>
                 <Badge variant="outline" className="px-3 py-1 text-sm bg-red-50">
-                  {cancelledOrders.length} cancelled
+                  {cancelledOrders.length} closed
                 </Badge>
               </div>
 
@@ -663,8 +699,8 @@ function MyOrders() {
                 <Card className="shadow-md">
                   <CardContent className="p-6 flex flex-col items-center justify-center">
                     <XCircle className="h-12 w-12 text-gray-300 mb-4" />
-                    <h3 className="text-lg font-medium text-gray-700">No Cancelled Orders</h3>
-                    <p className="text-gray-500 mt-2 text-center">Your cancelled orders will appear here</p>
+                    <h3 className="text-lg font-medium text-gray-700">No Closed Orders</h3>
+                    <p className="text-gray-500 mt-2 text-center">Cancelled, failed, refunded and returned orders will appear here</p>
                   </CardContent>
                 </Card>
               ) : (

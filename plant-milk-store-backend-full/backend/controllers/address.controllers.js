@@ -1,4 +1,29 @@
 import { Address } from "../models/address.model.js";
+
+const normalizeAddress = (input) => {
+  const address = { ...input };
+  delete address.location;
+
+  if (input.location == null) return address;
+
+  const { type, coordinates } = input.location;
+  if (
+    (type != null && type !== "Point") ||
+    !Array.isArray(coordinates) ||
+    coordinates.length !== 2 ||
+    coordinates.some((coordinate) => !Number.isFinite(coordinate)) ||
+    coordinates[0] < -180 ||
+    coordinates[0] > 180 ||
+    coordinates[1] < -90 ||
+    coordinates[1] > 90
+  ) {
+    throw new Error("Location must contain valid [longitude, latitude] coordinates");
+  }
+
+  address.location = { type: "Point", coordinates };
+  return address;
+};
+
 export const listAddresses = async (req, res) => {
   try {
     res.json({
@@ -14,12 +39,16 @@ export const listAddresses = async (req, res) => {
 };
 export const createAddress = async (req, res) => {
   try {
-    if (req.body.isDefault)
+    const addressData = normalizeAddress(req.body);
+    if (addressData.isDefault)
       await Address.updateMany(
         { userId: req.userId },
         { $set: { isDefault: false } },
       );
-    const address = await Address.create({ ...req.body, userId: req.userId });
+    const address = await Address.create({
+      ...addressData,
+      userId: req.userId,
+    });
     res.status(201).json({ success: true, address });
   } catch (e) {
     res.status(400).json({ success: false, message: e.message });
@@ -27,14 +56,15 @@ export const createAddress = async (req, res) => {
 };
 export const updateAddress = async (req, res) => {
   try {
-    if (req.body.isDefault)
+    const addressData = normalizeAddress(req.body);
+    if (addressData.isDefault)
       await Address.updateMany(
         { userId: req.userId },
         { $set: { isDefault: false } },
       );
     const address = await Address.findOneAndUpdate(
       { _id: req.params.id, userId: req.userId },
-      req.body,
+      addressData,
       { new: true, runValidators: true },
     );
     if (!address)

@@ -5,6 +5,7 @@ import { User } from "../models/user.model.js";
 import { Order } from "../models/order.model.js";
 import { DeliveryBoy } from "../models/deliveryProfile.model.js";
 import Razorpay from "razorpay";
+import { createNotification } from "../utils/createNotification.js";
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_API_KEY,
@@ -143,20 +144,107 @@ export const verifyPayment = async (req, res) => {
 export const assignOrder = async (req, res) => {
   const { orderId } = req.params;
   const { deliveryBoyId } = req.body;
+  let reservedDeliveryBoyId;
 
   try {
-    const order = await Order.findById(orderId);
-    if (!order) return res.status(404).json({ success: false, message: "Order not found" });
+    const availableDeliveryBoy = await DeliveryBoy.findOne({
+      _id: deliveryBoyId,
+      status: "active",
+      isAvailable: true,
+    }).populate("userId", "isBlocked");
+    if (!availableDeliveryBoy || availableDeliveryBoy.userId?.isBlocked) {
+      return res.status(404).json({
+        success: false,
+        message: "Available delivery boy not found",
+      });
+    }
 
-    const deliveryBoy = await DeliveryBoy.findById(deliveryBoyId);
-    if (!deliveryBoy) return res.status(404).json({ success: false, message: "Delivery boy not found" });
+    const deliveryBoy = await DeliveryBoy.findOneAndUpdate(
+      { _id: deliveryBoyId, status: "active", isAvailable: true },
+      { $set: { isAvailable: false } },
+      { new: true },
+    );
+    if (!deliveryBoy) {
+      return res.status(409).json({
+        success: false,
+        message: "Delivery boy is no longer available",
+      });
+    }
+    reservedDeliveryBoyId = deliveryBoy._id;
 
-    order.deliveryBoyId = deliveryBoyId;
-    order.status = "Out for Delivery";
-    await order.save();
+    const assignedAt = new Date();
+    const order = await Order.findOneAndUpdate(
+      {
+        _id: orderId,
+        paymentStatus: "Paid",
+        status: { $in: ["Processing", "Packed"] },
+      },
+      {
+        $set: {
+          deliveryBoyId,
+          status: "Assigned",
+          assignedAt,
+        },
+        $push: {
+          statusHistory: {
+            status: "Assigned",
+            changedBy: req.userId,
+            changedAt: assignedAt,
+          },
+        },
+      },
+      { new: true },
+    ).populate("deliveryBoyId", "fullName mobile");
+    if (!order) {
+      await DeliveryBoy.updateOne(
+        { _id: deliveryBoyId, status: "active", isAvailable: false },
+        { $set: { isAvailable: true } },
+      );
+      reservedDeliveryBoyId = null;
+      return res.status(409).json({
+        success: false,
+        message: "Order is no longer ready for delivery",
+      });
+    }
 
+    reservedDeliveryBoyId = null;
+    void Promise.all([
+      createNotification({
+        io: req.io,
+        userId: order.userId,
+        title: "Delivery assigned",
+        message: "A delivery partner has been assigned to your order.",
+        type: "order",
+        data: { orderId: String(order._id), status: order.status },
+      }),
+      createNotification({
+        io: req.io,
+        userId: availableDeliveryBoy.userId?._id,
+        title: "New delivery assigned",
+        message: `You have been assigned order ${order._id}.`,
+        type: "delivery",
+        data: { orderId: String(order._id), status: order.status },
+      }),
+    ]);
     res.status(200).json({ success: true, message: "Delivery boy assigned", order });
   } catch (error) {
+    if (reservedDeliveryBoyId) {
+      try {
+        await DeliveryBoy.updateOne(
+          {
+            _id: reservedDeliveryBoyId,
+            status: "active",
+            isAvailable: false,
+          },
+          { $set: { isAvailable: true } },
+        );
+      } catch (availabilityError) {
+        console.error(
+          "Failed to restore delivery availability:",
+          availabilityError,
+        );
+      }
+    }
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -217,6 +305,7 @@ export const getUserOrders = async (req, res) => {
       orders: orders.map((order) => ({
         orderId: order._id,
         items: order.items.map((item) => ({
+          productId: item.productId,
           productName: item.productName,
           quantity: item.quantity,
           price: item.price,
@@ -248,15 +337,33 @@ export const cancelOrder = async (req, res) => {
         .json({ success: false, message: "Order not found" });
     }
 
-    if (order.status !== "Pending") {
+    if (
+      !["Pending", "Pending Payment"].includes(order.status) ||
+      order.paymentStatus === "Paid" ||
+      order.deliveryBoyId
+    ) {
       return res
         .status(400)
-        .json({ success: false, message: "Cannot cancel after assignment" });
+        .json({ success: false, message: "This order can no longer be cancelled" });
     }
 
     order.status = "Cancelled";
+    order.cancelledAt = new Date();
+    order.statusHistory.push({
+      status: "Cancelled",
+      changedBy: userId,
+      changedAt: order.cancelledAt,
+    });
     await order.save();
 
+    void createNotification({
+      io: req.io,
+      userId,
+      title: "Order cancelled",
+      message: `Your order ${order._id} has been cancelled.`,
+      type: "order",
+      data: { orderId: String(order._id), status: order.status },
+    });
     res.status(200).json({
       success: true,
       message: "Order cancelled successfully",
@@ -323,6 +430,25 @@ export const autoAssignOrder = async (req, res) => {
     await order.save();
     await nearestDeliveryBoy.save();
 
+    void Promise.all([
+      createNotification({
+        io: req.io,
+        userId: order.userId,
+        title: "Delivery partner assigned",
+        message: "A delivery partner has been assigned to your order.",
+        type: "order",
+        data: { orderId: String(order._id), status: order.status },
+      }),
+      createNotification({
+        io: req.io,
+        userId: nearestDeliveryBoy.userId,
+        title: "New delivery assigned",
+        message: `You have been assigned order ${order._id}.`,
+        type: "delivery",
+        data: { orderId: String(order._id), status: order.status },
+      }),
+    ]);
+
     res.status(200).json({
       success: true,
       message: "Order auto-assigned successfully",
@@ -353,12 +479,7 @@ export const updateOrderStatus = async (req, res) => {
   const { status } = req.body;
 
   try {
-    const validStatuses = [
-      "Pending Payment",
-      "Active",
-      "Out for Delivery",
-      "Delivered",
-    ];
+    const validStatuses = Order.schema.path("status").enumValues;
     if (!validStatuses.includes(status)) {
       return res
         .status(400)
@@ -371,9 +492,54 @@ export const updateOrderStatus = async (req, res) => {
         .status(404)
         .json({ success: false, message: "Order not found" });
 
+    const allowedTransitions = {
+      Confirmed: ["Processing"],
+      Pending: ["Processing"],
+      Processing: ["Packed"],
+      "Out for Delivery": ["Delivered"],
+    };
+    if (!allowedTransitions[order.status]?.includes(status)) {
+      return res.status(409).json({
+        success: false,
+        message: `Cannot change order status from ${order.status} to ${status}`,
+      });
+    }
+    if (
+      status === "Processing" &&
+      order.paymentStatus !== "Paid"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Only paid orders can be processed",
+      });
+    }
+
+    const wasDelivered = order.status === "Delivered";
     order.status = status;
+    const changedAt = new Date();
+    order.statusHistory.push({
+      status,
+      changedBy: req.userId,
+      changedAt,
+    });
+    if (status === "Delivered") order.deliveredAt = changedAt;
     await order.save();
 
+    if (status === "Delivered" && !wasDelivered && order.deliveryBoyId) {
+      await DeliveryBoy.findByIdAndUpdate(order.deliveryBoyId, {
+        $set: { isAvailable: true },
+        $inc: { totalDeliveries: 1 },
+      });
+    }
+
+    void createNotification({
+      io: req.io,
+      userId: order.userId,
+      title: "Order status updated",
+      message: `Your order ${order._id} is now ${status}.`,
+      type: "order",
+      data: { orderId: String(order._id), status },
+    });
     res
       .status(200)
       .json({ success: true, message: "Order status updated", order });

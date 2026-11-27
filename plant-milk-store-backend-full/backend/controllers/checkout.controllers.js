@@ -11,6 +11,8 @@ import { Payment } from "../models/payment.model.js";
 import { InventoryTransaction } from "../models/inventoryTransaction.model.js";
 import { User } from "../models/user.model.js";
 import { sendOrderConfirmationEmail } from "../email/email.js";
+import { DeliveryZone } from "../models/deliveryZone.model.js";
+import { createNotification } from "../utils/createNotification.js";
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_API_KEY,
@@ -87,7 +89,6 @@ export const createCheckout = async (req, res) => {
     const {
       addressId,
       couponCode,
-      deliveryCharge = 0,
       deliverySlot,
       notes,
     } = req.body;
@@ -106,7 +107,31 @@ export const createCheckout = async (req, res) => {
         fullName: user.name,
         mobile: user.mobile,
       };
+    const checkoutPincode = String(deliveryAddress.zipcode || "").replace(
+      /\s/g,
+      "",
+    );
+    const deliveryZone = await DeliveryZone.findOne({
+      isActive: true,
+      pincodes: checkoutPincode,
+    });
+    if (!deliveryZone)
+      return res.status(400).json({
+        success: false,
+        message: "Delivery is not available for this pincode",
+      });
+
     const priced = await priceCart(req.userId, couponCode);
+    if (priced.subtotal < Number(deliveryZone.minOrderAmount || 0))
+      return res.status(400).json({
+        success: false,
+        message: `Minimum order amount for delivery is ${deliveryZone.minOrderAmount}`,
+      });
+    const deliveryCharge =
+      deliveryZone.freeDeliveryAbove != null &&
+      priced.subtotal >= Number(deliveryZone.freeDeliveryAbove)
+        ? 0
+        : Number(deliveryZone.deliveryCharge || 0);
     const taxAmount = Number(
       (
         ((priced.subtotal - priced.discount) *
@@ -280,6 +305,14 @@ export const verifyCheckout = async (req, res) => {
     const user = await User.findById(req.userId).select("email name");
     if (user?.email)
       sendOrderConfirmationEmail(user.email, user.name, fresh).catch(() => { });
+    void createNotification({
+      io: req.io,
+      userId: req.userId,
+      title: "Order confirmed",
+      message: `Your order ${fresh._id} has been confirmed.`,
+      type: "order",
+      data: { orderId: String(fresh._id), status: fresh.status },
+    });
     res.json({
       success: true,
       message: "Payment verified and order confirmed",

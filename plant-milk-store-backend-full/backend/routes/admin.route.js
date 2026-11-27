@@ -1,7 +1,6 @@
 import { upload } from "../middleware/multer.js";
 import express from "express";
 import {
-  LoginAdmin,
   AddProudct,
   getAllProducts,
   OatDrink,
@@ -19,7 +18,11 @@ import {
   generateReport,
   deleteProduct,
 } from "../controllers/admin.controllers.js";
-import { authorize, verifyToken } from "../middleware/verifyToken.js";
+import {
+  authorize,
+  verifyActiveUser,
+  verifyToken,
+} from "../middleware/verifyToken.js";
 
 import {
   getDashboardStats,
@@ -29,13 +32,18 @@ import {
 
 const router = express.Router();
 
-router.post("/login", LoginAdmin);
-
 router.route("/addProduct").post(
+  verifyToken,
+  authorize("admin"),
+verifyActiveUser,
   upload.fields([
     {
       name: "image",
-      maxcount: 1,
+      maxCount: 1,
+    },
+    {
+      name: "gallery",
+      maxCount: 10,
     },
   ]),
   AddProudct
@@ -43,7 +51,13 @@ router.route("/addProduct").post(
 
 router.get("/getAllProduct", getAllProducts);
 
-router.delete("/products/:productId", deleteProduct);
+router.delete(
+  "/products/:productId",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  deleteProduct,
+);
 
 router.get("/oatDrink", OatDrink);
 router.get("/oatdrink", OatDrink);
@@ -55,16 +69,58 @@ router.get("/ice-cream", IceCream);
 router.get("/soft-serve", SoftServe);
 router.get("/random-products", randomProducts);
 
-router.get("/analytics", verifyToken, authorize("admin"), getAnalytics);
-router.post("/inventory", verifyToken, authorize("admin"), manageInventory);
-router.get("/feedback", verifyToken, authorize("admin"), getFeedback);
-router.get("/report", verifyToken, authorize("admin"), generateReport);
+router.get(
+  "/analytics",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  getAnalytics,
+);
+router.post(
+  "/inventory",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  manageInventory,
+);
+router.get(
+  "/feedback",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  getFeedback,
+);
+router.get(
+  "/report",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  generateReport,
+);
 
 router.get("/:id", getOneProduct);
 
 
-router.get('/dashboard/stats', getDashboardStats);
-router.get('/dashboard/realtime', getRealtimeStats);
-router.get('/dashboard/inventory', getInventoryAnalytics);
+router.get(
+  "/dashboard/stats",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  getDashboardStats,
+);
+router.get(
+  "/dashboard/realtime",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  getRealtimeStats,
+);
+router.get(
+  "/dashboard/inventory",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  getInventoryAnalytics,
+);
 
 export default router;

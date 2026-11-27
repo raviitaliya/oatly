@@ -1,5 +1,5 @@
 // Checkout.jsx
-import React, { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useProductStore } from "../store/Store";
 import { motion, AnimatePresence } from "framer-motion";
@@ -31,21 +31,99 @@ const Checkout = () => {
     random,
     randomProduct,
     user,
+    addresses,
+    deliveryZones,
+    selectedAddressId,
+    fetchAddresses,
+    fetchDeliveryZones,
+    createAddress,
+    deleteAddress,
+    setSelectedAddressId,
   } = useProductStore();
-
-  console.log(user);
+  const [showAddressForm, setShowAddressForm] = useState(false);
+  const [addressDraft, setAddressDraft] = useState({
+    label: "home",
+    fullName: "",
+    mobile: "",
+    address1: "",
+    address2: "",
+    city: "",
+    state: "",
+    country: "India",
+    zipcode: "",
+    isDefault: false,
+  });
 
   const totalAmount = cart
     .reduce((sum, item) => sum + item.totalPrice, 0)
     .toFixed(2);
+  const selectedAddress = addresses.find(
+    (address) => address._id === selectedAddressId
+  );
+  const checkoutAddress =
+    selectedAddress ||
+    (user?.zipcode
+      ? {
+          address1: user.address1,
+          address2: user.address2,
+          city: user.city,
+          state: user.state,
+          country: user.country,
+          zipcode: user.zipcode,
+        }
+      : null);
+  const checkoutPincode = String(checkoutAddress?.zipcode || "").replace(
+    /\s/g,
+    "",
+  );
+  const deliveryZone = deliveryZones.find((zone) =>
+    zone.pincodes?.some(
+      (pincode) => String(pincode).replace(/\s/g, "") === checkoutPincode,
+    ),
+  );
+  const minimumOrderAmount = Number(deliveryZone?.minOrderAmount || 0);
+  const meetsMinimumOrder = Number(totalAmount) >= minimumOrderAmount;
+  const deliveryCharge = deliveryZone
+    ? deliveryZone.freeDeliveryAbove != null &&
+      Number(totalAmount) >= Number(deliveryZone.freeDeliveryAbove)
+      ? 0
+      : Number(deliveryZone.deliveryCharge || 0)
+    : null;
 
   const handleNavigate = (path) => {
     navigate(path);
   };
 
+  const handleSaveAddress = async (event) => {
+    event.preventDefault();
+    try {
+      await createAddress({
+        ...addressDraft,
+        isDefault: addresses.length === 0 || addressDraft.isDefault,
+      });
+      setShowAddressForm(false);
+      setAddressDraft({
+        label: "home",
+        fullName: "",
+        mobile: "",
+        address1: "",
+        address2: "",
+        city: "",
+        state: "",
+        country: "India",
+        zipcode: "",
+        isDefault: false,
+      });
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message || "Could not save this address"
+      );
+    }
+  };
+
   const handlePlaceOrder = async () => {
     try {
-      const paymentSuccess = await placeOrder();
+      const paymentSuccess = await placeOrder(selectedAddressId);
       if (paymentSuccess) {
         toast.success("Order placed successfully!", {
           duration: 3000,
@@ -65,6 +143,21 @@ const Checkout = () => {
       randomProduct();
     }
   }, [user, random, randomProduct]);
+
+  useEffect(() => {
+    if (user) {
+      fetchAddresses().catch((error) =>
+        toast.error(
+          error.response?.data?.message || "Could not load saved addresses"
+        )
+      );
+      fetchDeliveryZones().catch((error) =>
+        toast.error(
+          error.response?.data?.message || "Could not load delivery areas"
+        )
+      );
+    }
+  }, [user, fetchAddresses, fetchDeliveryZones]);
 
   if (cart.length === 0) {
     return (
@@ -124,10 +217,141 @@ const Checkout = () => {
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-4">
+              <section className="bg-white rounded-lg shadow-md p-5">
+                <div className="flex items-center justify-between gap-4 mb-4">
+                  <h3 className="text-xl font-semibold font-font1">
+                    Delivery address
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddressForm((open) => !open)}
+                    className="underline underline-offset-4 font-font2"
+                  >
+                    {showAddressForm ? "Close" : "Add address"}
+                  </button>
+                </div>
+                {addresses.length > 0 ? (
+                  <div className="space-y-3">
+                    {addresses.map((address) => (
+                      <div
+                        key={address._id}
+                        className="flex items-start gap-3 border border-black/15 rounded p-3"
+                      >
+                        <input
+                          type="radio"
+                          name="deliveryAddress"
+                          checked={selectedAddressId === address._id}
+                          onChange={() => setSelectedAddressId(address._id)}
+                          aria-label={`Deliver to ${address.address1}`}
+                          className="mt-1"
+                        />
+                        <div className="flex-1 font-font2 text-sm">
+                          <p className="font-semibold">
+                            {address.fullName || user?.name}{" "}
+                            {address.isDefault && "(Default)"}
+                          </p>
+                          <p>
+                            {address.address1}
+                            {address.address2 ? `, ${address.address2}` : ""}
+                          </p>
+                          <p>
+                            {address.city}, {address.state} {address.zipcode}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => deleteAddress(address._id)}
+                          className="text-sm text-red-600 underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : checkoutAddress ? (
+                  <div className="border border-black/15 rounded p-3 font-font2 text-sm">
+                    <p>{checkoutAddress.address1}</p>
+                    <p>
+                      {checkoutAddress.city}, {checkoutAddress.state}{" "}
+                      {checkoutAddress.zipcode}
+                    </p>
+                    <p className="text-gray-500">
+                      Using the address saved on your account.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-600 font-font2">
+                    Add a delivery address to continue.
+                  </p>
+                )}
+                {showAddressForm && (
+                  <form
+                    onSubmit={handleSaveAddress}
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4"
+                  >
+                    {[
+                      ["fullName", "Full name"],
+                      ["mobile", "Mobile"],
+                      ["address1", "Address line 1"],
+                      ["address2", "Address line 2 (optional)"],
+                      ["city", "City"],
+                      ["state", "State"],
+                      ["zipcode", "Pincode"],
+                      ["country", "Country"],
+                    ].map(([name, label]) => (
+                      <label key={name} className="font-font2 text-sm">
+                        {label}
+                        <input
+                          name={name}
+                          required={!["address2"].includes(name)}
+                          value={addressDraft[name]}
+                          onChange={(event) =>
+                            setAddressDraft((current) => ({
+                              ...current,
+                              [name]: event.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full border border-gray-300 rounded px-3 py-2"
+                        />
+                      </label>
+                    ))}
+                    <label className="flex items-center gap-2 font-font2 text-sm sm:col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={addressDraft.isDefault}
+                        onChange={(event) =>
+                          setAddressDraft((current) => ({
+                            ...current,
+                            isDefault: event.target.checked,
+                          }))
+                        }
+                      />
+                      Make this my default address
+                    </label>
+                    <button
+                      type="submit"
+                      className="sm:col-span-2 px-4 py-2 bg-black text-white rounded font-font2"
+                    >
+                      Save address
+                    </button>
+                  </form>
+                )}
+                {checkoutAddress && !deliveryZone && (
+                  <p className="mt-3 text-sm text-red-600 font-font2">
+                    Delivery is not available for this pincode.
+                  </p>
+                )}
+                {deliveryZone && !meetsMinimumOrder && (
+                  <p className="mt-3 text-sm text-red-600 font-font2">
+                    The minimum order for delivery is ₹{minimumOrderAmount.toFixed(2)}.
+                  </p>
+                )}
+              </section>
+
               <AnimatePresence>
                 {cart.map((item) => (
                   <motion.div
-                    key={item.id}
+                    key={item.cartItemId || item.id}
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, x: -20 }}
@@ -155,6 +379,7 @@ const Checkout = () => {
                       <div className="flex items-center gap-2 mt-2">
                         <div className="w-28 border border-black/30 rounded flex items-center justify-between">
                           <button
+                            type="button"
                             onClick={() => decreaseQuantity(item.id)}
                             disabled={item.quantity <= 1}
                             className="px-3 text-2xl font-bold font-font2 disabled:opacity-50"
@@ -163,8 +388,13 @@ const Checkout = () => {
                           </button>
                           <span className="font-font2">{item.quantity}</span>
                           <button
+                            type="button"
                             onClick={() => increaseQuantity(item.id)}
-                            className="px-3 text-2xl font-font2"
+                            disabled={
+                              Number(item.stock || 0) < 1 ||
+                              item.quantity >= Number(item.stock || 0)
+                            }
+                            className="px-3 text-2xl font-font2 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             +
                           </button>
@@ -174,6 +404,7 @@ const Checkout = () => {
                         Total: ₹{item.totalPrice.toFixed(2)}
                       </p>
                       <button
+                        type="button"
                         onClick={() => removeFromCart(item.id)}
                         className="mt-2 text-red-600 hover:text-red-800 text-sm font-font2 transition-colors"
                       >
@@ -193,11 +424,34 @@ const Checkout = () => {
                 <div className="space-y-2">
                   <p className="flex justify-between font-font2">
                     <span>Items:</span>
-                    <span>{cart.length}</span>
+                    <span>
+                      {cart.reduce((count, item) => count + item.quantity, 0)}
+                    </span>
+                  </p>
+                  <p className="flex justify-between font-font2">
+                    <span>Subtotal estimate:</span>
+                    <span>₹{totalAmount}</span>
+                  </p>
+                  <p className="flex justify-between font-font2">
+                    <span>Delivery:</span>
+                    <span>
+                      {deliveryCharge === null
+                        ? "Check pincode"
+                        : deliveryCharge === 0
+                        ? "Free"
+                        : `₹${deliveryCharge.toFixed(2)}`}
+                    </span>
                   </p>
                   <p className="flex justify-between font-semibold font-font2">
-                    <span>Total:</span>
-                    <span>₹{totalAmount}</span>
+                    <span>Estimated total:</span>
+                    <span>
+                      {deliveryCharge === null
+                        ? "—"
+                        : `₹${(Number(totalAmount) + deliveryCharge).toFixed(2)}`}
+                    </span>
+                  </p>
+                  <p className="text-xs text-gray-500 font-font2">
+                    Final price and stock are confirmed by the server at checkout.
                   </p>
                 </div>
 
@@ -209,7 +463,7 @@ const Checkout = () => {
 
                 <button
                   onClick={handlePlaceOrder}
-                  disabled={loading}
+                  disabled={loading || !deliveryZone || !meetsMinimumOrder}
                   className="w-full mt-6 py-3 text-black rounded-full bg-[#c8c8c8] hover:bg-[#ebe5e5] transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed flex items-center justify-center font-font2"
                 >
                   {loading ? (

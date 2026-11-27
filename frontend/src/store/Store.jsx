@@ -1,13 +1,11 @@
 import { create } from "zustand";
-import api from "../api/api";
-import Cookies from "js-cookie";
-import axios from "axios";
+import api, { API_BASE_URL } from "../api/api";
 import { io } from "socket.io-client";
 import { toast } from "react-hot-toast";
 
-const API = "http://localhost:8000/api";
-
-const socket = io("http://localhost:8000"); // Updated to port 8000
+const socket = io(new URL(API_BASE_URL, window.location.origin).origin, {
+  withCredentials: true,
+});
 
 socket.on("orderUpdate", (data) => {
   console.log("Received orderUpdate:", data);
@@ -31,17 +29,24 @@ socket.on("orderUpdate", (data) => {
     console.log("Tracking stopped for Order:", data.orderId);
   }
 });
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem("token"); // Adjust key as per your storage
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
 
+socket.on("notification", (notification) => {
+  useProductStore.setState((state) => {
+    if (
+      !state.user ||
+      String(state.user._id) !== String(notification.userId) ||
+      state.notifications.some((item) => item._id === notification._id)
+    ) {
+      return state;
+    }
+
+    return {
+      notifications: [notification, ...state.notifications],
+      unreadNotificationCount:
+        state.unreadNotificationCount + (notification.isRead ? 0 : 1),
+    };
+  });
+});
 const loadCartFromLocalStorage = () => {
   try {
     const cartData = localStorage.getItem("cart");
@@ -60,6 +65,44 @@ const saveCartToLocalStorage = (cart) => {
   }
 };
 
+const normalizeServerCart = (serverCart) =>
+  (serverCart?.items || []).map((item) => {
+    const product =
+      item.productId && typeof item.productId === "object"
+        ? item.productId
+        : null;
+    const variant =
+      item.variantId && typeof item.variantId === "object"
+        ? item.variantId
+        : null;
+    const productId = String(product?._id || item.productId || "");
+    const quantity = Number(item.quantity || 0);
+    const price = Number(
+      variant?.price ?? product?.sellingPrice ?? product?.price ?? 0
+    );
+
+    return {
+      id: productId,
+      productId,
+      cartItemId: String(item._id || ""),
+      variantId: variant?._id || item.variantId || null,
+      name:
+        variant?.name ||
+        product?.productname ||
+        product?.name ||
+        "Product",
+      image:
+        variant?.images?.[0] ||
+        product?.image ||
+        product?.gallery?.[0] ||
+        "",
+      stock: Number(variant?.stock ?? product?.stock ?? 0),
+      price,
+      quantity,
+      totalPrice: price * quantity,
+    };
+  });
+
 export const useProductStore = create((set, get) => ({
   products: [],
   oatDrinkProducts: [],
@@ -73,18 +116,32 @@ export const useProductStore = create((set, get) => ({
   cart: loadCartFromLocalStorage(),
   orders: [],
   assignedOrders: [],
+  earnings: null,
   currentOrder: null,
   location: null,
   analytics: null,
   inventory: [],
   feedback: [],
+  productReviews: [],
+  myReviews: [],
+  productReviewsLoading: false,
+  productReviewsError: null,
+  notifications: [],
+  unreadNotificationCount: 0,
+  notificationsLoading: false,
 
   oneProduct: null,
   selectedProduct: null,
   loading: false,
+  authLoading: true,
   error: null,
   user: null,
   otp: null,
+  pendingVerificationEmail: null,
+  wishlist: [],
+  addresses: [],
+  deliveryZones: [],
+  selectedAddressId: null,
 
   isSignUpOpen: false,
   isSingInOpen: false,
@@ -299,8 +356,9 @@ export const useProductStore = create((set, get) => ({
 
       if (response.status === 200) {
         set({
-          user: response.data.user,
-          otp: response.data.user.verificatonToken,
+          user: null,
+          otp: null,
+          pendingVerificationEmail: response.data.user.email,
           loading: false,
           isSignUpOpen: false,
           isOtpOpen: true,
@@ -324,15 +382,18 @@ export const useProductStore = create((set, get) => ({
   verifyEmail: async (otp) => {
     set({ loading: true, error: null });
     try {
-      const { user } = get();
+      const { pendingVerificationEmail } = get();
       const response = await api.post("/auth/verify-email", {
-        email: user.email,
+        email: pendingVerificationEmail,
         code: otp,
       });
 
       if (response.status === 200) {
         set({
           loading: false,
+          user: null,
+          otp: null,
+          pendingVerificationEmail: null,
           isOtpOpen: false,
           isSignInOpen: true,
         });
@@ -358,30 +419,32 @@ export const useProductStore = create((set, get) => ({
     set({ loading: true, error: null });
 
     try {
-      // console.log("Form Data:", formData);
       const response = await api.post("/auth/login", formData);
       if (response.status === 200) {
-        set({ user: response.data.user, loading: false });
-
-        const token = Cookies.set("token", response.data.token, { expires: 7 });
-
-        const cookie = response.data.token;
-
-        if (token) {
-          localStorage.setItem("token", cookie);
+        localStorage.removeItem("token");
+        set({
+          user: response.data.user,
+          loading: false,
+          authLoading: false,
+          notifications: [],
+          unreadNotificationCount: 0,
+          notificationsLoading: false,
+        });
+        socket.disconnect();
+        socket.connect();
+        if (response.data.user?.role === "user") {
+          await get().syncGuestCart();
         }
-
-        console.log("Login successful:", response.data);
         return response;
-      } else {
-        set({ user: null, loading: false, errorf: response.data.message });
       }
     } catch (error) {
       set({
         user: null,
         loading: false,
+        authLoading: false,
         error: error.response?.data?.message || "Failed to sign in",
       });
+      throw error;
     }
   },
 
@@ -413,53 +476,148 @@ export const useProductStore = create((set, get) => ({
   resetPassword: async (token, password) => {
     set({ loading: true, error: null });
     try {
-      const response = await axios.post(
-        `${API}/auth/set-newPassword/${token}`,
-        {
-          password,
-        }
-      );
-
-      console.log(response.data);
-
+      const response = await api.post(`/auth/set-newPassword/${token}`, {
+        password,
+      });
       set({ message: response.data.message, loading: false });
+      return response.data;
     } catch (error) {
       set({
         loading: false,
-        error: error.response.data.message || "Error resetting password",
+        error:
+          error.response?.data?.message || "Error resetting password",
       });
       throw error;
     }
   },
 
   fetchUser: async () => {
-    set({ loading: true, error: null });
+    set({ loading: true, authLoading: true, error: null });
     try {
       const response = await api.get("/auth/check-auth", {
         withCredentials: true,
       });
-      set({ user: response.data.user, loading: false });
+      set({
+        user: response.data.user,
+        loading: false,
+        authLoading: false,
+      });
+      socket.disconnect();
+      socket.connect();
+      if (response.data.user?.role === "user") {
+        await get().syncGuestCart();
+      }
     } catch (error) {
+      socket.disconnect();
+      socket.connect();
+      const message =
+        error.response?.data?.message || "Failed to fetch user";
       set({
         user: null,
         loading: false,
-        error: error.response?.data?.message || "Failed to fetch user",
+        authLoading: false,
+        error: null,
+        cart: loadCartFromLocalStorage(),
+        notifications: [],
+        unreadNotificationCount: 0,
+        notificationsLoading: false,
       });
+      if (error.response?.status !== 401) toast.error(message);
+    }
+  },
+
+  updateUser: async (profileData) => {
+    try {
+      const response = await api.put("/auth/profile", profileData);
+      set({ user: response.data.user, error: null });
+      return response.data.user;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to update profile";
+      set({ error: message });
+      toast.error(message);
+      return null;
+    }
+  },
+
+  fetchCart: async () => {
+    if (!get().user) return;
+    try {
+      const response = await api.get("/cart");
+      set({ cart: normalizeServerCart(response.data.cart) });
+    } catch (error) {
+      set({
+        error: error.response?.data?.message || "Failed to fetch cart",
+      });
+      throw error;
+    }
+  },
+
+  syncGuestCart: async () => {
+    const guestCart = loadCartFromLocalStorage();
+    let serverCart = null;
+    try {
+      const response = await api.get("/cart");
+      serverCart = normalizeServerCart(response.data.cart);
+      if (guestCart.length === 0) {
+        set({ cart: serverCart, error: null });
+        return true;
+      }
+
+      const mergedItems = new Map();
+      [...serverCart, ...guestCart].forEach((item) => {
+        const productId = String(item.productId || item.id || "");
+        const variantId = String(item.variantId || "");
+        const key = `${productId}:${variantId}`;
+        const previous = mergedItems.get(key);
+        mergedItems.set(key, {
+          productId,
+          variantId: variantId || undefined,
+          quantity: Number(item.quantity) + Number(previous?.quantity || 0),
+        });
+      });
+
+      const merged = await api.put("/cart/sync", {
+        items: Array.from(mergedItems.values()),
+      });
+      localStorage.removeItem("cart");
+      set({ cart: normalizeServerCart(merged.data.cart), error: null });
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to sync your cart";
+      set({
+        cart: serverCart || guestCart,
+        error: message,
+      });
+      toast.error(message);
+      return false;
     }
   },
 
   logOut: async () => {
     set({ loading: true, error: null });
     try {
-      const response = await api.post("/auth/logout", {
-        withCredentials: true,
-      });
+      const response = await api.post("/auth/logout");
 
       if (response.data.success) {
         localStorage.removeItem("token");
-        Cookies.remove("token");
-        set({ user: null, loading: false });
-        console.log("Logout successful");
+        set({
+          user: null,
+          deliveryProfile: null,
+          assignedOrders: [],
+          earnings: null,
+          cart: loadCartFromLocalStorage(),
+          wishlist: [],
+          addresses: [],
+          selectedAddressId: null,
+          notifications: [],
+          unreadNotificationCount: 0,
+          notificationsLoading: false,
+          loading: false,
+        });
+        socket.disconnect();
+        socket.connect();
       } else {
         set({ loading: false, error: "Failed to log out" });
       }
@@ -472,87 +630,419 @@ export const useProductStore = create((set, get) => ({
     }
   },
 
-  addToCart: (product) =>
-    set((state) => {
-      const existingItem = state.cart.find((item) => item.id === product.id);
-      let updatedCart;
+  addToCart: async (product) => {
+    const productId = String(product.productId || product.id || product._id || "");
+    const variantId = product.variantId || undefined;
+    const existing = get().cart.find(
+      (item) =>
+        String(item.id) === productId &&
+        String(item.variantId || "") === String(variantId || "")
+    );
+    const quantity = Number(product.quantity ?? 1);
+    const stock = Number(product.stock ?? existing?.stock ?? 0);
+    if (
+      !productId ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      stock < Number(existing?.quantity || 0) + quantity
+    ) {
+      const message = stock < 1 ? "This product is out of stock" : "Stock limit reached";
+      set({ error: message });
+      toast.error(message);
+      return false;
+    }
 
-      if (existingItem) {
-        updatedCart = state.cart.map((item) =>
-          item.id === product.id
-            ? {
-                ...item,
-                quantity: item.quantity + 1,
-                totalPrice: (item.quantity + 1) * parseFloat(item.price),
-              }
-            : item
-        );
-      } else {
-        updatedCart = [
-          ...state.cart,
-          {
-            ...product,
-            quantity: 1,
-            totalPrice: parseFloat(product.price),
-          },
-        ];
+    try {
+      if (get().user) {
+        const response = await api.post("/cart/items", {
+          productId,
+          variantId,
+          quantity,
+        });
+        set({ cart: normalizeServerCart(response.data.cart), error: null });
+        return true;
       }
 
-      console.log("Updated Cart in addToCart:", updatedCart);
+      const updatedCart = existing
+        ? get().cart.map((item) =>
+            item.id === productId &&
+            String(item.variantId || "") === String(variantId || "")
+              ? {
+                  ...item,
+                  quantity: item.quantity + quantity,
+                  totalPrice: (item.quantity + quantity) * Number(item.price),
+                }
+              : item
+          )
+        : [
+            ...get().cart,
+            {
+              ...product,
+              id: productId,
+              productId,
+              quantity,
+              totalPrice: Number(product.price) * quantity,
+            },
+          ];
       saveCartToLocalStorage(updatedCart);
+      set({ cart: updatedCart, error: null });
+      return true;
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to add product to cart";
+      set({ error: message });
+      toast.error(message);
+      return false;
+    }
+  },
 
-      return { cart: updatedCart };
-    }),
+  increaseQuantity: async (id) => {
+    const item = get().cart.find((cartItem) => cartItem.id === id);
+    if (!item) return;
+    if (item.quantity >= Number(item.stock || 0)) {
+      const message = "Stock limit reached";
+      set({ error: message });
+      toast.error(message);
+      return;
+    }
 
-  increaseQuantity: (id) =>
-    set((state) => {
-      const updatedCart = state.cart.map((item) =>
-        item.id === id
+    try {
+      if (get().user && item.cartItemId) {
+        const response = await api.patch(`/cart/items/${item.cartItemId}`, {
+          quantity: item.quantity + 1,
+        });
+        set({ cart: normalizeServerCart(response.data.cart), error: null });
+        return;
+      }
+      const updatedCart = get().cart.map((cartItem) =>
+        cartItem.id === id
           ? {
-              ...item,
-              quantity: item.quantity + 1,
-              totalPrice: (item.quantity + 1) * item.price,
+              ...cartItem,
+              quantity: cartItem.quantity + 1,
+              totalPrice:
+                (cartItem.quantity + 1) * Number(cartItem.price),
             }
-          : item
+          : cartItem
       );
-
       saveCartToLocalStorage(updatedCart);
+      set({ cart: updatedCart, error: null });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to update cart";
+      set({ error: message });
+      toast.error(message);
+    }
+  },
 
-      return { cart: updatedCart };
-    }),
-
-  decreaseQuantity: (id) =>
-    set((state) => {
-      const updatedCart = state.cart.map((item) =>
-        item.id === id && item.quantity > 1
+  decreaseQuantity: async (id) => {
+    const item = get().cart.find((cartItem) => cartItem.id === id);
+    if (!item || item.quantity <= 1) return;
+    try {
+      if (get().user && item.cartItemId) {
+        const response = await api.patch(`/cart/items/${item.cartItemId}`, {
+          quantity: item.quantity - 1,
+        });
+        set({ cart: normalizeServerCart(response.data.cart), error: null });
+        return;
+      }
+      const updatedCart = get().cart.map((cartItem) =>
+        cartItem.id === id
           ? {
-              ...item,
-              quantity: item.quantity - 1,
-              totalPrice: (item.quantity - 1) * item.price,
+              ...cartItem,
+              quantity: cartItem.quantity - 1,
+              totalPrice:
+                (cartItem.quantity - 1) * Number(cartItem.price),
             }
-          : item
+          : cartItem
       );
-
       saveCartToLocalStorage(updatedCart);
+      set({ cart: updatedCart, error: null });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to update cart";
+      set({ error: message });
+      toast.error(message);
+    }
+  },
 
-      return { cart: updatedCart };
-    }),
-
-  removeFromCart: (id) =>
-    set((state) => {
-      const updatedCart = state.cart.filter((item) => item.id !== id);
-
+  removeFromCart: async (id) => {
+    const item = get().cart.find((cartItem) => cartItem.id === id);
+    if (!item) return;
+    try {
+      if (get().user && item.cartItemId) {
+        const response = await api.delete(`/cart/items/${item.cartItemId}`);
+        set({ cart: normalizeServerCart(response.data.cart), error: null });
+        return;
+      }
+      const updatedCart = get().cart.filter((cartItem) => cartItem.id !== id);
       saveCartToLocalStorage(updatedCart);
+      set({ cart: updatedCart, error: null });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to remove product";
+      set({ error: message });
+      toast.error(message);
+    }
+  },
 
-      return { cart: updatedCart };
-    }),
-
-  clearCart: () =>
-    set(() => {
+  clearCart: async () => {
+    try {
+      if (get().user) await api.delete("/cart");
       localStorage.removeItem("cart");
+      set({ cart: [], error: null });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to clear cart";
+      set({ error: message });
+      toast.error(message);
+    }
+  },
 
-      return { cart: [] };
-    }),
+  fetchProductReviews: async (productId) => {
+    set({ productReviewsLoading: true, productReviewsError: null });
+    try {
+      const response = await api.get(`/reviews/product/${productId}`);
+      set({
+        productReviews: response.data.reviews || [],
+        productReviewsLoading: false,
+      });
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to fetch product reviews";
+      set({
+        productReviews: [],
+        productReviewsLoading: false,
+        productReviewsError: message,
+      });
+      return false;
+    }
+  },
+
+  fetchMyReviews: async () => {
+    try {
+      const response = await api.get("/reviews/my");
+      set({ myReviews: response.data.reviews || [] });
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to fetch your reviews";
+      set({ error: message });
+      return false;
+    }
+  },
+
+  fetchNotifications: async () => {
+    const requestedUserId = get().user?._id;
+    if (!requestedUserId) return false;
+    set({ notificationsLoading: true });
+    try {
+      const response = await api.get("/notifications");
+      if (String(get().user?._id) !== String(requestedUserId)) return false;
+      set({
+        notifications: response.data.notifications || [],
+        unreadNotificationCount: Number(response.data.unreadCount || 0),
+        notificationsLoading: false,
+      });
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to fetch notifications";
+      if (String(get().user?._id) !== String(requestedUserId)) return false;
+      set({ notificationsLoading: false, error: message });
+      toast.error(message);
+      return false;
+    }
+  },
+
+  markNotificationRead: async (notificationId) => {
+    try {
+      const response = await api.patch(`/notifications/${notificationId}/read`);
+      const updatedNotification = response.data.notification;
+      set((state) => {
+        const previous = state.notifications.find(
+          (notification) => notification._id === notificationId,
+        );
+        return {
+          notifications: state.notifications.map((notification) =>
+            notification._id === notificationId
+              ? updatedNotification
+              : notification,
+          ),
+          unreadNotificationCount: Math.max(
+            0,
+            state.unreadNotificationCount -
+              (previous && !previous.isRead ? 1 : 0),
+          ),
+        };
+      });
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to mark notification as read";
+      set({ error: message });
+      toast.error(message);
+      return false;
+    }
+  },
+
+  markAllNotificationsRead: async () => {
+    try {
+      await api.patch("/notifications/read-all");
+      set((state) => ({
+        notifications: state.notifications.map((notification) => ({
+          ...notification,
+          isRead: true,
+        })),
+        unreadNotificationCount: 0,
+      }));
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message ||
+        "Failed to mark notifications as read";
+      set({ error: message });
+      toast.error(message);
+      return false;
+    }
+  },
+
+  submitProductReview: async (reviewData) => {
+    try {
+      const response = await api.post("/reviews", reviewData);
+      set((state) => ({
+        myReviews: [response.data.review, ...state.myReviews],
+      }));
+      toast.success("Review submitted and awaiting approval");
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to submit your review";
+      set({ error: message });
+      toast.error(message);
+      return false;
+    }
+  },
+
+  fetchWishlist: async () => {
+    try {
+      const response = await api.get("/wishlist");
+      set({ wishlist: response.data.wishlist?.productIds || [] });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to fetch wishlist";
+      set({ error: message });
+      toast.error(message);
+      return false;
+    }
+    return true;
+  },
+
+  addToWishlist: async (productId) => {
+    try {
+      const response = await api.post("/wishlist", { productId });
+      set({ wishlist: response.data.wishlist?.productIds || [] });
+      return true;
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to add to wishlist";
+      set({ error: message });
+      toast.error(message);
+      return false;
+    }
+  },
+
+  removeFromWishlist: async (productId) => {
+    try {
+      const response = await api.delete(`/wishlist/${productId}`);
+      set({ wishlist: response.data.wishlist?.productIds || [] });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to remove from wishlist";
+      set({ error: message });
+      toast.error(message);
+    }
+  },
+
+  fetchAddresses: async () => {
+    try {
+      const response = await api.get("/addresses");
+      const addresses = response.data.addresses || [];
+      const currentId = get().selectedAddressId;
+      const selectedAddressId =
+        addresses.find((address) => address._id === currentId)?._id ||
+        addresses.find((address) => address.isDefault)?._id ||
+        addresses[0]?._id ||
+        null;
+      set({ addresses, selectedAddressId });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to fetch addresses";
+      set({ error: message });
+      throw error;
+    }
+  },
+
+  createAddress: async (address) => {
+    try {
+      const response = await api.post("/addresses", address);
+      const savedAddress = response.data.address;
+      set((state) => ({
+        addresses: [...state.addresses, savedAddress],
+        selectedAddressId: savedAddress._id,
+      }));
+      return savedAddress;
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to save address";
+      set({ error: message });
+      throw error;
+    }
+  },
+
+  updateAddress: async (addressId, address) => {
+    try {
+      const response = await api.put(`/addresses/${addressId}`, address);
+      set((state) => ({
+        addresses: state.addresses.map((item) =>
+          item._id === addressId ? response.data.address : item
+        ),
+      }));
+      return response.data.address;
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to update address";
+      set({ error: message });
+      toast.error(message);
+      throw error;
+    }
+  },
+
+  deleteAddress: async (addressId) => {
+    try {
+      await api.delete(`/addresses/${addressId}`);
+      set((state) => {
+        const addresses = state.addresses.filter(
+          (item) => item._id !== addressId
+        );
+        return {
+          addresses,
+          selectedAddressId:
+            state.selectedAddressId === addressId
+              ? addresses.find((item) => item.isDefault)?._id ||
+                addresses[0]?._id ||
+                null
+              : state.selectedAddressId,
+        };
+      });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to delete address";
+      set({ error: message });
+      toast.error(message);
+    }
+  },
+
+  setSelectedAddressId: (selectedAddressId) => set({ selectedAddressId }),
+
+  fetchDeliveryZones: async () => {
+    try {
+      const response = await api.get("/delivery/zones");
+      set({ deliveryZones: response.data.zones || [] });
+    } catch (error) {
+      const message = error.response?.data?.message || "Failed to fetch delivery areas";
+      set({ error: message });
+      throw error;
+    }
+  },
 
   getDeliveryBoyProfile: async () => {
     set({ loading: true, error: null });
@@ -563,12 +1053,48 @@ export const useProductStore = create((set, get) => ({
           deliveryProfile: response.data.profile,
           loading: false,
         });
+        return response.data.profile;
       }
+      return false;
     } catch (error) {
+      if (error.response?.status === 404) {
+        set({ deliveryProfile: null, loading: false, error: null });
+        return null;
+      }
+      const message =
+        error.response?.data?.message || "Failed to fetch delivery profile";
       set({
         loading: false,
-        error: error.response?.data?.message || "Failed to fetch profile",
+        error: message,
       });
+      toast.error(message);
+      return false;
+    }
+  },
+
+  createDeliveryBoyProfile: async (profileData) => {
+    const userId = get().user?._id;
+    if (!userId) return false;
+    set({ loading: true, error: null });
+    try {
+      const response = await api.post(
+        `/delivery_boy/create/${userId}`,
+        profileData,
+      );
+      if (!response.data.success) return false;
+      set({
+        deliveryProfile: response.data.profile,
+        loading: false,
+        error: null,
+      });
+      toast.success("Delivery profile created");
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to create delivery profile";
+      set({ loading: false, error: message });
+      toast.error(message);
+      return false;
     }
   },
 
@@ -581,12 +1107,19 @@ export const useProductStore = create((set, get) => ({
           deliveryProfile: response.data.profile,
           loading: false,
         });
+        toast.success("Profile updated");
+        return true;
       }
+      return false;
     } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to update profile";
       set({
         loading: false,
-        error: error.response?.data?.message || "Failed to update profile",
+        error: message,
       });
+      toast.error(message);
+      return false;
     }
   },
 
@@ -604,13 +1137,18 @@ export const useProductStore = create((set, get) => ({
           },
           loading: false,
         }));
+        return true;
       }
+      return false;
     } catch (error) {
-      alert("Error: " + (error.message || "Unknown error"));
+      const message =
+        error.response?.data?.message || "Failed to update availability";
       set({
         loading: false,
-        error: error.response?.data?.message || "Failed to toggle availability",
+        error: message,
       });
+      toast.error(message);
+      return false;
     }
   },
 
@@ -618,15 +1156,27 @@ export const useProductStore = create((set, get) => ({
     set({ loading: true, error: null });
     try {
       const response = await api.get("/delivery_boy/orders");
-      console.log("Fetched Assigned Orders:", response.data.orders);
-      if (response.data.success)
-        set({ assignedOrders: response.data.orders, loading: false });
+      if (response.data.success) {
+        set((state) => ({
+          assignedOrders: response.data.orders,
+          deliveryProfile: response.data.orders.some((order) =>
+            ["Assigned", "Out for Delivery"].includes(order.status),
+          )
+            ? { ...state.deliveryProfile, isAvailable: false }
+            : state.deliveryProfile,
+          loading: false,
+        }));
+        return true;
+      }
+      return false;
     } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to fetch delivery orders";
       set({
         loading: false,
-        error:
-          error.response?.data?.message || "Failed to fetch assigned orders",
+        error: message,
       });
+      return false;
     }
   },
 
@@ -636,13 +1186,25 @@ export const useProductStore = create((set, get) => ({
       const response = await api.post("/delivery_boy/accept-order", {
         orderId,
       });
-      console.log("Accept Order Response:", response.data);
-      if (response.data.success) get().fetchAssignedOrders();
+      if (response.data.success) {
+        set((state) => ({
+          deliveryProfile: state.deliveryProfile
+            ? { ...state.deliveryProfile, isAvailable: false }
+            : state.deliveryProfile,
+        }));
+        await get().fetchAssignedOrders();
+        return true;
+      }
+      return false;
     } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to accept order";
       set({
         loading: false,
-        error: error.response?.data?.message || "Failed to accept order",
+        error: message,
       });
+      toast.error(message);
+      return false;
     }
   },
 
@@ -654,15 +1216,27 @@ export const useProductStore = create((set, get) => ({
         status,
         coordinates,
       });
-      console.log("Update Order Status Response:", response.data);
       if (response.data.success) {
-        get().fetchAssignedOrders();
+        if (response.data.order?.status === "Delivered") {
+          set((state) => ({
+            deliveryProfile: state.deliveryProfile
+              ? { ...state.deliveryProfile, isAvailable: true }
+              : state.deliveryProfile,
+          }));
+        }
+        await get().fetchAssignedOrders();
+        return true;
       }
+      return false;
     } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to update order status";
       set({
         loading: false,
-        error: error.response?.data?.message || "Failed to update order status",
+        error: message,
       });
+      toast.error(message);
+      return false;
     }
   },
 
@@ -670,135 +1244,120 @@ export const useProductStore = create((set, get) => ({
     set({ loading: true, error: null });
     try {
       const response = await api.get("/delivery_boy/earnings");
-      console.log(response);
-      if (response.data.success)
+      if (response.data.success) {
         set({ earnings: response.data.data, loading: false });
+        return response.data.data;
+      }
+      return false;
     } catch (error) {
       set({
         loading: false,
         error: error.response?.data?.message || "Failed to fetch earnings",
       });
-      throw error;
+      return false;
     }
   },
 
-  placeOrder: async () => {
+  placeOrder: async (addressId) => {
     set({ loading: true, error: null });
-    const { cart, user, fetchOrders } = get(); 
+    const { cart, user } = get();
 
     if (!cart.length) {
       set({ loading: false, error: "Cart is empty" });
-      return;
+      return false;
     }
     if (!user) {
       set({ loading: false, error: "Please sign in to place an order" });
-      return;
+      return false;
     }
 
     try {
-      const getCurrentLocation = () =>
-        new Promise((resolve, reject) => {
-          if (!navigator.geolocation) {
-            reject(new Error("Geolocation not supported"));
-          }
-          navigator.geolocation.getCurrentPosition(
-            (position) =>
-              resolve({
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-              }),
-            (error) => reject(new Error(`Location error: ${error.message}`))
-          );
-        });
+      const response = await api.post("/checkout/create", {
+        ...(addressId ? { addressId } : {}),
+      });
+      const order = response.data;
+      if (!response.data.success || !order.razorpayOrderId || !order.key) {
+        throw new Error("Could not create a payment order");
+      }
 
-      const location = await getCurrentLocation();
-      const totalAmount = cart.reduce(
-        (sum, item) => sum + item.price * item.quantity,
-        0
-      );
-
-      const orderData = {
-        items: cart.map((item) => ({
-          productName: item.name,
-          quantity: item.quantity,
-          price: item.price,
-          productImage: item.image,
-        })),
-        totalAmount,
-        location: {
-          type: "Point",
-          coordinates: [location.longitude, location.latitude],
-        },
-      };
-
-      const response = await api.post("/orders/create", orderData);
-
-      if (response.data.success) {
-        const { order, pendingOrder } = response.data;
-        return new Promise((resolve, reject) => {
+      if (!window.Razorpay) {
+        await new Promise((resolve, reject) => {
           const script = document.createElement("script");
           script.src = "https://checkout.razorpay.com/v1/checkout.js";
-          script.onload = () => {
-            const options = {
-              key: order.key,
-              amount: order.amount * 100,
-              currency: order.currency,
-              order_id: order.orderId,
-              name: "Oatly",
-              description: "Order Payment",
-              handler: async (paymentResponse) => {
-                const verifyData = {
-                  razorpay_order_id: paymentResponse.razorpay_order_id,
-                  razorpay_payment_id: paymentResponse.razorpay_payment_id,
-                  razorpay_signature: paymentResponse.razorpay_signature,
-                  items: pendingOrder.items,
-                  totalAmount: pendingOrder.totalAmount,
-                  deliveryAddress: pendingOrder.deliveryAddress,
-                  location: pendingOrder.location,
-                };
-                const verifyResponse = await api.post(
-                  "/orders/verify-payment",
-                  verifyData
-                );
-                if (verifyResponse.data.success) {
-                  set({
-                    currentOrder: verifyResponse.data.order,
-                    cart: [],
-                    loading: false,
-                  });
-                  localStorage.removeItem("cart");
-                  await fetchOrders(); 
-                  resolve(true);
-                }
-              },
-              modal: {
-                ondismiss: () => {
-                  set({ loading: false, error: "Payment was cancelled" });
-                  reject(new Error("Payment cancelled by user"));
-                },
-              },
-              prefill: {
-                name: user.name,
-                email: user.email,
-                contact: user.mobile,
-              },
-            };
-            const rzp = new window.Razorpay(options);
-            rzp.open();
-          };
-          script.onerror = () => {
-            set({ loading: false, error: "Failed to load Razorpay script" });
-            reject(new Error("Razorpay script failed to load"));
-          };
+          script.onload = resolve;
+          script.onerror = () =>
+            reject(new Error("Failed to load Razorpay checkout"));
           document.body.appendChild(script);
         });
       }
+
+      return await new Promise((resolve, reject) => {
+        const razorpay = new window.Razorpay({
+          key: order.key,
+          amount: Math.round(Number(order.amount) * 100),
+          currency: order.currency,
+          order_id: order.razorpayOrderId,
+          name: "Oatly",
+          description: "Order Payment",
+          prefill: {
+            name: user.name,
+            email: user.email,
+            contact: user.mobile,
+          },
+          handler: async (paymentResponse) => {
+            try {
+              const verification = await api.post("/checkout/verify", {
+                orderId: order.orderId,
+                razorpay_order_id: paymentResponse.razorpay_order_id,
+                razorpay_payment_id: paymentResponse.razorpay_payment_id,
+                razorpay_signature: paymentResponse.razorpay_signature,
+              });
+              if (!verification.data.success) {
+                throw new Error(
+                  verification.data.message || "Payment verification failed"
+                );
+              }
+              set({
+                currentOrder: verification.data.order,
+                cart: [],
+                loading: false,
+                error: null,
+              });
+              localStorage.removeItem("cart");
+              await get().fetchOrders();
+              resolve(true);
+            } catch (error) {
+              const message =
+                error.response?.data?.message ||
+                error.message ||
+                "Payment verification failed";
+              set({ loading: false, error: message });
+              reject(new Error(message));
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              set({ loading: false, error: "Payment was cancelled" });
+              reject(new Error("Payment was cancelled"));
+            },
+          },
+        });
+        razorpay.on("payment.failed", (paymentError) => {
+          const message =
+            paymentError.error?.description || "Payment failed";
+          set({ loading: false, error: message });
+          reject(new Error(message));
+        });
+        razorpay.open();
+      });
     } catch (error) {
+      const message =
+        error.response?.data?.message || error.message || "Failed to place order";
       set({
         loading: false,
-        error: error.response?.data?.message || "Failed to place order",
+        error: message,
       });
-      throw error;
+      throw new Error(message);
     }
   },
 
@@ -806,16 +1365,12 @@ export const useProductStore = create((set, get) => ({
     set({ loading: true, error: null });
     try {
       const response = await api.get("/orders/my-orders");
-      console.log("Full API Response from /orders/my-orders:", response); 
-      console.log("Orders data:", response.data.orders); 
       if (response.data.success) {
-        set({ orders: response.data.orders || [], loading: false }); 
+        set({ orders: response.data.orders || [], loading: false });
       } else {
-        console.log("API success false:", response.data);
         set({ loading: false, error: "API returned success: false" });
       }
     } catch (error) {
-      console.error("Fetch orders error:", error.response || error);
       set({
         loading: false,
         error: error.response?.data?.message || "Failed to fetch orders",
@@ -827,7 +1382,6 @@ export const useProductStore = create((set, get) => ({
     set({ loading: true, error: null });
     try {
       const response = await api.post("/orders/cancel", { orderId });
-      console.log("Cancel Order Response:", response.data);
       if (response.data.success) {
         await get().fetchOrders(); 
         set({ loading: false });

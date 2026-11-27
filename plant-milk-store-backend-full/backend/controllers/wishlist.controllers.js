@@ -30,7 +30,7 @@ export const removeWishlist = async (req, res) => {
       { userId: req.userId },
       { $pull: { productIds: req.params.productId } },
       { new: true },
-    );
+    ).populate("productIds");
     res.json({ success: true, wishlist });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

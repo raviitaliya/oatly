@@ -1,5 +1,9 @@
 import express from "express";
-import { verifyToken, authorize } from "../middleware/verifyToken.js";
+import {
+  authorize,
+  verifyActiveUser,
+  verifyToken,
+} from "../middleware/verifyToken.js";
 import {
   adminOrders,
   adminProductCreate,
@@ -13,7 +17,7 @@ import {
   refundList,
 } from "../controllers/adminExtras.controllers.js";
 const r = express.Router();
-r.use(verifyToken, authorize("admin"));
+r.use(verifyToken, authorize("admin"), verifyActiveUser);
 r.get("/dashboard", dashboard);
 r.get("/orders", adminOrders);
 r.post("/products", adminProductCreate);

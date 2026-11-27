@@ -83,7 +83,18 @@ export const adminProductCreate = async (req, res) => {
 };
 export const adminProductUpdate = async (req, res) => {
   try {
-    const product = await Product.findByIdAndUpdate(req.params.id, req.body, {
+    const updates = { ...req.body };
+    if (Object.prototype.hasOwnProperty.call(updates, "stock")) {
+      updates.stock = Number(updates.stock);
+      if (!Number.isSafeInteger(updates.stock) || updates.stock < 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Stock must be a non-negative whole number",
+        });
+      }
+    }
+
+    const product = await Product.findByIdAndUpdate(req.params.id, updates, {
       new: true,
       runValidators: true,
     });
@@ -96,7 +107,7 @@ export const adminProductUpdate = async (req, res) => {
       action: "product.update",
       resourceType: "Product",
       resourceId: product._id,
-      details: req.body,
+      details: updates,
     });
     res.json({ success: true, product });
   } catch (e) {

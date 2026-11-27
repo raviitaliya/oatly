@@ -39,6 +39,7 @@ import FarmerShakingFarmers from "./pages/FarmerShakingFarmers";
 import Dairyfacts from "./pages/Dairyfacts";
 import WisconsinSupperClubSwapsDairy from "./pages/WisconsinSupperClubSwapsDairy";
 import Petition from "./pages/Petition";
+import Wishlist from "./pages/Wishlist";
  
 
 function App() {
@@ -51,6 +52,7 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/delivery-boy" element={<DeliveryBoyDashbord />} />
         <Route path="/" element={<Layout />}>
           <Route index element={<Home />} />
           <Route path="home" element={<Home />} />
@@ -67,7 +69,7 @@ function App() {
           </Route>
           <Route path="/checkout" element={<Chackout />} />
           <Route path="/my-orders" element={<MyOrders />} />
-          <Route path="/delivery-boy" element={<DeliveryBoyDashbord />} />
+          <Route path="/wishlist" element={<Wishlist />} />
           {/* <Route path="/404-error" element={<Error />} /> */}
           <Route path="oatly-who" element={<OatlyWho />} />
           <Route path="things-we-do" element={<ThingsWeDo/>}/>

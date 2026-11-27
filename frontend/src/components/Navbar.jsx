@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FaInstagram } from "react-icons/fa";
 import { FaFacebookF } from "react-icons/fa";
 import { FaTwitter } from "react-icons/fa";
@@ -12,6 +12,7 @@ import { useProductStore } from "@/store/Store";
 import { Toaster, toast } from "sonner";
 import Cart from "./Cart";
 import { motion, AnimatePresence } from "framer-motion";
+import { Bell } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,13 +32,24 @@ const Navbar = () => {
     isAddToCartOpen,
     cart,
     openAddToCart,
+    notifications,
+    unreadNotificationCount,
+    notificationsLoading,
+    fetchNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
   } = useProductStore();
 
   const { id } = useParams();
+  const userId = user?._id;
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [showSignIn, setShowSignIn] = useState(false);
   const [showSignUp, setShowSignUp] = useState(false);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
+
+  useEffect(() => {
+    if (userId) fetchNotifications();
+  }, [userId, fetchNotifications]);
 
   const handleOnclick = () => {
     setIsCartOpen(!isCartOpen);
@@ -251,6 +263,83 @@ const Navbar = () => {
             </motion.div>
           ) : (
             <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <motion.button
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                    className="relative flex h-10 w-10 items-center justify-center rounded-full bg-black text-white outline-white hover:bg-gray-800"
+                    aria-label={`Notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ""}`}
+                  >
+                    <Bell className="h-5 w-5" />
+                    {unreadNotificationCount > 0 && (
+                      <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#f7d600] px-1 text-[10px] font-bold text-black">
+                        {unreadNotificationCount > 99
+                          ? "99+"
+                          : unreadNotificationCount}
+                      </span>
+                    )}
+                  </motion.button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-[min(22rem,90vw)]">
+                  <DropdownMenuLabel className="flex items-center justify-between">
+                    <span>Notifications</span>
+                    {unreadNotificationCount > 0 && (
+                      <button
+                        type="button"
+                        className="text-xs font-medium text-gray-600 hover:text-black"
+                        onClick={markAllNotificationsRead}
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <div className="max-h-[min(60vh,24rem)] overflow-y-auto">
+                    {notificationsLoading && notifications.length === 0 ? (
+                      <p className="px-3 py-5 text-sm text-gray-500">
+                        Loading notifications...
+                      </p>
+                    ) : notifications.length === 0 ? (
+                      <p className="px-3 py-5 text-sm text-gray-500">
+                        You are all caught up.
+                      </p>
+                    ) : (
+                      notifications.map((notification) => (
+                        <DropdownMenuItem
+                          key={notification._id}
+                          onSelect={(event) => {
+                            if (!notification.isRead) {
+                              event.preventDefault();
+                              markNotificationRead(notification._id);
+                            }
+                          }}
+                          className={`items-start whitespace-normal py-3 ${
+                            notification.isRead ? "opacity-70" : "bg-[#fffbea]"
+                          }`}
+                        >
+                          <div className="w-full">
+                            <div className="flex items-start justify-between gap-3">
+                              <span className="font-semibold">
+                                {notification.title}
+                              </span>
+                              {!notification.isRead && (
+                                <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[#d6b800]" />
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs leading-relaxed text-gray-600">
+                              {notification.message}
+                            </p>
+                            <time className="mt-2 block text-[10px] text-gray-400">
+                              {new Date(notification.createdAt).toLocaleString()}
+                            </time>
+                          </div>
+                        </DropdownMenuItem>
+                      ))
+                    )}
+                  </div>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
                 <Button
                   onClick={handleLogout}
@@ -291,6 +380,11 @@ const Navbar = () => {
                 {user?.role === "delivery_boy" ? "Dashboard" : "My Orders"}
               </Link>
             </DropdownMenuItem>
+            {user?.role === "user" && (
+              <DropdownMenuItem>
+                <Link to="/wishlist">Wishlist</Link>
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
 

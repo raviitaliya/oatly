@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useProductStore } from "../store/Store";
+import { Heart, Star } from "lucide-react";
 import Oatme from "../assets/ProductSvg/Oatme.svg";
 import animation from "../assets/ProductSvg/animation.svg";
 import tree from "../assets/ProductSvg/tree.svg";
 import Cart from "../components/Cart";
-import api from "../api/api";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -17,11 +17,9 @@ import OatlyTv from "@/components/OatlyTv";
 import Footer from "@/components/Footer";
 import ProductCard from "./ProductCard";
 import PaymentBtn from "@/components/PaymentBtn";
-import axios from "axios";
 
 function ViewProduct() {
-  const [isCartOpen, setIsCartOpen] = useState(false);
-  // const [quantity, setQuantity] = useState(1);
+  const [selectedQuantity, setSelectedQuantity] = useState(1);
   const navigate = useNavigate();
   const { id } = useParams();
   const {
@@ -37,16 +35,31 @@ function ViewProduct() {
     addToCart,
     increaseQuantity,
     decreaseQuantity,
+    user,
+    wishlist,
+    fetchWishlist,
+    addToWishlist,
+    removeFromWishlist,
+    openSignIn,
+    productReviews,
+    productReviewsLoading,
+    productReviewsError,
+    fetchProductReviews,
   } = useProductStore();
 
-  const product = cart.find((item) => item.id === id);
-  console.log("Product in Cart:", product);
+  const product = cart.find(
+    (item) => String(item.id) === String(oneProduct?._id || id),
+  );
+  const stock = Number(oneProduct?.stock || 0);
+  const displayedQuantity = product?.quantity ?? selectedQuantity;
+  const isWishlisted = wishlist.some(
+    (item) => String(item?._id || item) === String(oneProduct?._id)
+  );
 
-  const quantity = product ? product.quantity : 1;
   const totalPrice = product
     ? product.totalPrice
     : oneProduct
-    ? oneProduct.price
+    ? Number(oneProduct.price) * selectedQuantity
     : 0;
 
   // console.log(random);
@@ -55,31 +68,67 @@ function ViewProduct() {
     navigate(path);
   };
 
-  const handleOnclick = () => {
-    console.log("Add to Cart clicked");
+  const handleOnclick = async () => {
+    if (product) {
+      openAddToCart();
+      return;
+    }
     if (oneProduct) {
-      addToCart({
+      const added = await addToCart({
         id: oneProduct._id,
         name: oneProduct.productname,
         price: oneProduct.price,
         image: oneProduct.image,
+        stock,
+        quantity: selectedQuantity,
       });
-      setIsCartOpen(!isCartOpen);
-      openAddToCart();
+      if (added) openAddToCart();
     }
   };
 
-  const handleCheckout = () => {
+  const handleWishlist = async () => {
+    if (!user) {
+      openSignIn();
+      return;
+    }
+    if (isWishlisted) {
+      await removeFromWishlist(oneProduct._id);
+    } else {
+      await addToWishlist(oneProduct._id);
+    }
+  };
+
+  const handleCheckout = async () => {
+    if (!product) {
+      const added = await addToCart({
+        id: oneProduct._id,
+        name: oneProduct.productname,
+        price: oneProduct.price,
+        image: oneProduct.image,
+        stock,
+        quantity: selectedQuantity,
+      });
+      if (!added) return;
+    }
     navigate("/checkout");
   }
 
   useEffect(() => {
+    setSelectedQuantity(1);
     if (oneProduct && oneProduct._id === id) return;
 
     setClearState();
     randomProduct();
     getOneProduct(id);
   }, [id, oneProduct, getOneProduct, randomProduct, setClearState]);
+
+  useEffect(() => {
+    fetchProductReviews(id);
+  }, [id, fetchProductReviews]);
+
+  useEffect(() => {
+    if (user) fetchWishlist();
+  }, [user, fetchWishlist]);
 
   // const checkoutHandler = async (amount) => {
   //   console.log(amount);
@@ -173,6 +222,26 @@ function ViewProduct() {
             <h1 className="sm:text-[40px] md:text-[52px] lg:text-[88px] font-bold font-font1 mb-4 lg:leading-[80px]">
               {oneProduct.productname}
             </h1>
+            <div className="flex items-center gap-2 font-font2">
+              <span className="flex" aria-label={`${Number(oneProduct.ratingAverage || 0).toFixed(1)} out of 5 stars`}>
+                {[1, 2, 3, 4, 5].map((value) => (
+                  <Star
+                    key={value}
+                    size={17}
+                    className={
+                      value <= Math.round(Number(oneProduct.ratingAverage || 0))
+                        ? "fill-yellow-400 text-yellow-500"
+                        : "text-gray-300"
+                    }
+                  />
+                ))}
+              </span>
+              <span className="text-sm text-gray-600">
+                {Number(oneProduct.reviewCount || 0) > 0
+                  ? `${Number(oneProduct.ratingAverage).toFixed(1)} (${oneProduct.reviewCount} reviews)`
+                  : "No reviews yet"}
+              </span>
+            </div>
             <div className="mt-0 w-[85%]">
               <p className=" lg:text-[20px] font-font2 ">
                 {oneProduct.desription}
@@ -182,20 +251,57 @@ function ViewProduct() {
               <span className="text-2xl font-font2">₹ </span>
               <span className="text-2xl font-font2">{oneProduct.price}</span>
             </div>
+            <button
+              type="button"
+              onClick={handleWishlist}
+              aria-label={
+                isWishlisted ? "Remove from wishlist" : "Add to wishlist"
+              }
+              className="inline-flex items-center gap-2 mt-3 rounded border border-black px-3 py-2 font-font2"
+            >
+              <Heart
+                size={18}
+                fill={isWishlisted ? "currentColor" : "none"}
+              />
+              {isWishlisted ? "Saved" : "Save"}
+            </button>
             <div className="mt-2">
               <div className="my-4 w-28 border border-black/30 rounded">
                 <div className="flex items-center justify-between">
                   <button
+                    type="button"
+                    aria-label="Decrease quantity"
                     className=" px-3 rounded text-2xl font-bold font-font2  "
-                    onClick={() => decreaseQuantity(product.id)}
-                    disabled={!product || product.quantity <= 1}
+                    onClick={() => {
+                      if (product) decreaseQuantity(product.id);
+                      else setSelectedQuantity((quantity) => Math.max(1, quantity - 1));
+                    }}
+                    disabled={
+                      product
+                        ? product.quantity <= 1
+                        : selectedQuantity <= 1
+                    }
                   >
                     -
                   </button>
-                  <span>{product ? product.quantity : 1}</span>
+                  <span aria-live="polite">{displayedQuantity}</span>
                   <button
+                    type="button"
+                    aria-label="Increase quantity"
                     className="px-3 rounded text-2xl font-font2"
-                    onClick={() => increaseQuantity(product.id)}
+                    onClick={() => {
+                      if (product) increaseQuantity(product.id);
+                      else
+                        setSelectedQuantity((quantity) =>
+                          Math.min(stock, quantity + 1),
+                        );
+                    }}
+                    disabled={
+                      stock < 1 ||
+                      (product
+                        ? product.quantity >= stock
+                        : selectedQuantity >= stock)
+                    }
                   >
                     +
                   </button>
@@ -203,14 +309,20 @@ function ViewProduct() {
               </div>
 
               <Cart
-                isOpen={isCartOpen}
                 isbuttonclick={handleOnclick}
                 variant="default"
+                disabled={stock < 1}
+                label={product ? "View Cart" : "Add To Cart"}
               />
+              {stock < 1 && (
+                <p className="mt-2 text-sm text-red-600">
+                  This product is currently out of stock.
+                </p>
+              )}
               <PaymentBtn
                 amount={totalPrice}
                 onClick={handleCheckout}
-                disabled={loading}
+                disabled={loading || stock < 1}
               />
             </div>
           </div>
@@ -279,6 +391,67 @@ function ViewProduct() {
             </div>
           </div>
         </div>
+      </section>
+      <section className="mx-auto max-w-6xl px-4 py-12">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-3xl font-bold font-font1">Customer Reviews</h2>
+            <p className="mt-1 font-font2 text-gray-600">
+              {Number(oneProduct.reviewCount || 0)} verified reviews
+            </p>
+          </div>
+          {Number(oneProduct.reviewCount || 0) > 0 && (
+            <p className="font-font2 text-lg font-semibold">
+              {Number(oneProduct.ratingAverage).toFixed(1)} out of 5
+            </p>
+          )}
+        </div>
+        {productReviewsError && (
+          <p role="alert" className="mb-4 text-sm text-red-600">
+            {productReviewsError}
+          </p>
+        )}
+        {productReviewsLoading ? (
+          <p className="font-font2 text-gray-600">Loading reviews...</p>
+        ) : productReviews.length === 0 ? (
+          <p className="font-font2 text-gray-600">No published reviews yet.</p>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {productReviews.map((review) => (
+              <article
+                key={review._id}
+                className="rounded-lg border border-black/15 bg-white p-5"
+              >
+                <div
+                  className="mb-2 flex"
+                  aria-label={`${review.rating} out of 5 stars`}
+                >
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <Star
+                      key={value}
+                      size={16}
+                      className={
+                        value <= review.rating
+                          ? "fill-yellow-400 text-yellow-500"
+                          : "text-gray-300"
+                      }
+                    />
+                  ))}
+                </div>
+                {review.title && (
+                  <h3 className="font-semibold">{review.title}</h3>
+                )}
+                <p className="mt-1 whitespace-pre-wrap text-sm text-gray-700">
+                  {review.comment}
+                </p>
+                <p className="mt-3 text-xs text-gray-500">
+                  {review.userId?.name || "Customer"} · Verified purchase ·{" "}
+                  {new Date(review.createdAt).toLocaleDateString()}
+                </p>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
       <section>
         <div className=" flex justify-center items-center">

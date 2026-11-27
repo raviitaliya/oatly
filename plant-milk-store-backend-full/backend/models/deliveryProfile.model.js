@@ -1,5 +1,27 @@
 import mongoose from "mongoose";
 
+const locationSchema = new mongoose.Schema(
+  {
+    type: { type: String, enum: ["Point"], required: true },
+    coordinates: {
+      type: [Number],
+      required: true,
+      validate: {
+        validator: (coordinates) =>
+          coordinates.length === 2 &&
+          Number.isFinite(coordinates[0]) &&
+          Number.isFinite(coordinates[1]) &&
+          coordinates[0] >= -180 &&
+          coordinates[0] <= 180 &&
+          coordinates[1] >= -90 &&
+          coordinates[1] <= 90,
+        message: "Location must contain valid [longitude, latitude] coordinates",
+      },
+    },
+  },
+  { _id: false },
+);
+
 const deliveryBoySchema = new mongoose.Schema(
   {
     userId: {
@@ -24,10 +46,7 @@ const deliveryBoySchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
-    location: {
-      type: { type: String, default: "Point" },
-      coordinates: [Number],
-    },
+    location: { type: locationSchema, default: undefined },
     totalDeliveries: {
       type: Number,
       default: 0,

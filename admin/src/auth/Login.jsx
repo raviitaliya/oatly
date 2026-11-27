@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
@@ -20,6 +20,11 @@ const Login = () => {
   const location = useLocation()
   const [isLoading, setIsLoading] = useState(false)
   const login = useAuthStore((state) => state.login)
+  const authError = useAuthStore((state) => state.authError)
+
+  useEffect(() => {
+    if (authError) toast.error(authError)
+  }, [authError])
 
   const form = useForm({
     resolver: zodResolver(formSchema),

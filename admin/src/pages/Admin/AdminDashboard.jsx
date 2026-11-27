@@ -1,4 +1,6 @@
 import  { useState, useEffect } from "react";
+import PropTypes from "prop-types";
+import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,8 +26,6 @@ import {
   Package,
   PlusCircle,
   Truck,
-  Settings,
-  Bell,
   Trash2,
   Lock,
   Unlock,
@@ -34,6 +34,8 @@ import {
   Truck as TruckIcon,
   CheckCircle,
   MapPin,
+  LogOut,
+  Star,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
@@ -48,6 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAdminStore } from "@/store/userAdminStore";
+import useAuthStore from "@/store/authStore";
 import { useToast } from "@/hooks/use-toast";
 import { Bar, Line } from "react-chartjs-2";
 import {
@@ -86,26 +89,190 @@ ChartJS.register(
   Legend
 );
 
+const optionalNumber = z.preprocess(
+  (value) => (value === "" || value == null ? undefined : Number(value)),
+  z.number().min(0, "Must be zero or greater").optional(),
+);
+
 const formSchema = z.object({
-  productname: z.string().min(2, "Product name is required"),
-  desription: z.string().min(10, "Description must be at least 10 characters"),
+  name: z.string().trim().min(2, "Product name is required"),
+  slug: z.string().trim().optional(),
+  sku: z.string().trim().optional(),
+  brand: z.string().trim().min(1, "Brand is required"),
   category: z.string().min(2, "Category is required"),
-  heading1: z.string().min(2, "Heading 1 is required"),
+  subcategory: z.string().trim().optional(),
+  shortDescription: z.string().trim().optional(),
+  description: z
+    .string()
+    .trim()
+    .min(10, "Description must be at least 10 characters"),
+  barcode: z.string().trim().optional(),
+  mrp: z.coerce.number().positive("MRP must be greater than zero"),
+  sellingPrice: z.coerce.number().positive("Selling price must be greater than zero"),
+  taxRate: z.coerce.number().min(0, "Tax rate cannot be negative"),
+  stock: z.coerce.number().int().min(0, "Stock cannot be negative"),
+  lowStockThreshold: z.coerce
+    .number()
+    .int()
+    .min(0, "Low-stock threshold cannot be negative"),
+  unit: z.string().trim().min(1, "Unit is required"),
+  netQuantity: z.string().trim().optional(),
+  weight: optionalNumber,
+  ingredients: z.string().optional(),
+  allergens: z.string().optional(),
+  shelfLife: z.string().trim().optional(),
+  storageInstructions: z.string().trim().optional(),
+  manufacturingInfo: z.string().trim().optional(),
+  expiryInfo: z.string().trim().optional(),
+  nutrition: z.object({
+    energyKcal: optionalNumber,
+    fat: optionalNumber,
+    saturatedFat: optionalNumber,
+    carbohydrates: optionalNumber,
+    sugars: optionalNumber,
+    fibre: optionalNumber,
+    protein: optionalNumber,
+    salt: optionalNumber,
+  }),
+  isVegan: z.boolean(),
+  isOrganic: z.boolean(),
+  isFeatured: z.boolean(),
+  isBestseller: z.boolean(),
+  isNew: z.boolean(),
+  isActive: z.boolean(),
+  heading1: z.string().trim().min(2, "First content heading is required"),
   desription1: z
     .string()
-    .min(10, "Description 1 must be at least 10 characters"),
-  heading2: z.string().min(2, "Heading 2 is required"),
+    .trim()
+    .min(10, "First content section must be at least 10 characters"),
+  heading2: z.string().trim().min(2, "Second content heading is required"),
   desription2: z
     .string()
-    .min(10, "Description 2 must be at least 10 characters"),
-  qustion1: z.string().min(2, "Question 1 is required"),
-  answer1: z.string().min(2, "Answer 1 is required"),
-  price: z.string().min(1, "Price is required"),
+    .trim()
+    .min(10, "Second content section must be at least 10 characters"),
+  qustion1: z.string().trim().min(2, "FAQ question is required"),
+  answer1: z.string().trim().min(2, "FAQ answer is required"),
+  seoTitle: z.string().trim().optional(),
+  seoDescription: z.string().trim().optional(),
+  seoKeywords: z.string().optional(),
 });
 
+const productCategories = [
+  "Oat Drink",
+  "Chilled Oat Drinks",
+  "Cooking",
+  "Spread",
+  "Oatgurt",
+  "Ice Cream",
+  "Soft Serve",
+];
+
+const emptyDeliveryZoneDraft = {
+  name: "",
+  pincodes: "",
+  deliveryCharge: "0",
+  minOrderAmount: "0",
+  freeDeliveryAbove: "",
+  estimatedMinutes: "",
+  isActive: true,
+};
+
+function ProductFormField({
+  control,
+  name,
+  label,
+  placeholder,
+  type = "text",
+  multiline = false,
+  min,
+  step,
+  rows = 4,
+}) {
+  return (
+    <FormField
+      control={control}
+      name={name}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{label}</FormLabel>
+          <FormControl>
+            {multiline ? (
+              <Textarea
+                rows={rows}
+                placeholder={placeholder}
+                {...field}
+                value={field.value ?? ""}
+              />
+            ) : (
+              <Input
+                type={type}
+                min={min}
+                step={step}
+                placeholder={placeholder}
+                {...field}
+                value={field.value ?? ""}
+              />
+            )}
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+}
+
+function ProductFlagField({ control, name, label, description }) {
+  return (
+    <FormField
+      control={control}
+      name={name}
+      render={({ field }) => (
+        <FormItem className="flex items-start gap-3 rounded-lg border p-3">
+          <FormControl>
+            <input
+              type="checkbox"
+              checked={Boolean(field.value)}
+              onChange={(event) => field.onChange(event.target.checked)}
+              className="mt-1 h-4 w-4 accent-primary"
+            />
+          </FormControl>
+          <div className="space-y-1">
+            <FormLabel className="cursor-pointer">{label}</FormLabel>
+            {description && (
+              <p className="text-xs text-muted-foreground">{description}</p>
+            )}
+          </div>
+        </FormItem>
+      )}
+    />
+  );
+}
+
+ProductFormField.propTypes = {
+  control: PropTypes.object.isRequired,
+  name: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  placeholder: PropTypes.string,
+  type: PropTypes.string,
+  multiline: PropTypes.bool,
+  min: PropTypes.string,
+  step: PropTypes.string,
+  rows: PropTypes.number,
+};
+
+ProductFlagField.propTypes = {
+  control: PropTypes.object.isRequired,
+  name: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  description: PropTypes.string,
+};
+
 function AdminDashboard() {
+  const navigate = useNavigate();
+  const logout = useAuthStore((state) => state.logout);
   const {
     addProduct,
+    updateProductStock,
     fetchUsers,
     users,
     deleteUser,
@@ -116,8 +283,16 @@ function AdminDashboard() {
     toggleBlockDeliveryBoy,
     fetchOrders,
     orders,
+    fetchReviews,
+    reviews,
+    moderateReview,
     updateOrderStatus,
     assignDeliveryBoy,
+    deliveryZones,
+    deliveryZonesLoading,
+    deliveryZoneSaving,
+    fetchDeliveryZones,
+    saveDeliveryZone,
     loading,
     error,
     fetchDashboardStats,
@@ -126,8 +301,6 @@ function AdminDashboard() {
     salesData,
     deliveryData,
     recentActivity,
-    inventoryStats,
-    realtimeStats,
     products,
     deleteProduct,
     fetchProducts,
@@ -135,7 +308,38 @@ function AdminDashboard() {
   const [activeSection, setActiveSection] = useState("dashboard");
   const [showAddProductForm, setShowAddProductForm] = useState(false);
   const [image, setImage] = useState(null);
+  const [galleryImages, setGalleryImages] = useState([]);
+  const [imageError, setImageError] = useState("");
+  const [stockDrafts, setStockDrafts] = useState({});
+  const [deliveryZoneDraft, setDeliveryZoneDraft] = useState(
+    emptyDeliveryZoneDraft,
+  );
+  const [editingDeliveryZoneId, setEditingDeliveryZoneId] = useState(null);
   const { toast } = useToast();
+
+  const handleSaveStock = async (product) => {
+    const stock = Number(stockDrafts[product._id] ?? product.stock ?? 0);
+    if (await updateProductStock(product._id, stock)) {
+      setStockDrafts((drafts) => {
+        const nextDrafts = { ...drafts };
+        delete nextDrafts[product._id];
+        return nextDrafts;
+      });
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+      navigate("/login", { replace: true });
+    } catch (logoutError) {
+      toast({
+        title: "Unable to log out",
+        description: logoutError.response?.data?.message || logoutError.message,
+        variant: "destructive",
+      });
+    }
+  };
 
   useEffect(() => {
     // Fetch initial dashboard data
@@ -146,46 +350,212 @@ function AdminDashboard() {
     if (activeSection === "users") fetchUsers();
     if (activeSection === "delivery-boys") fetchDeliveryBoys();
     if (activeSection === "orders") fetchOrders();
+    if (activeSection === "reviews") fetchReviews();
     if (activeSection === "products") fetchProducts();
-  }, [activeSection, fetchUsers, fetchDeliveryBoys, fetchOrders, fetchProducts, fetchDashboardStats, startRealtimeUpdates]);
+    if (activeSection === "delivery-zones") fetchDeliveryZones();
+  }, [
+    activeSection,
+    fetchUsers,
+    fetchDeliveryBoys,
+    fetchDeliveryZones,
+    fetchOrders,
+    fetchReviews,
+    fetchProducts,
+    fetchDashboardStats,
+    startRealtimeUpdates,
+  ]);
+
+  const resetDeliveryZoneDraft = () => {
+    setDeliveryZoneDraft({ ...emptyDeliveryZoneDraft });
+    setEditingDeliveryZoneId(null);
+  };
+
+  const handleSaveDeliveryZone = async (event) => {
+    event.preventDefault();
+    const payload = {
+      ...deliveryZoneDraft,
+      name: deliveryZoneDraft.name.trim(),
+      pincodes: deliveryZoneDraft.pincodes
+        .split(/[,\r\n;]+/)
+        .map((pincode) => pincode.trim())
+        .filter(Boolean),
+      deliveryCharge: Number(deliveryZoneDraft.deliveryCharge || 0),
+      minOrderAmount: Number(deliveryZoneDraft.minOrderAmount || 0),
+      freeDeliveryAbove:
+        deliveryZoneDraft.freeDeliveryAbove === ""
+          ? undefined
+          : Number(deliveryZoneDraft.freeDeliveryAbove),
+      estimatedMinutes:
+        deliveryZoneDraft.estimatedMinutes === ""
+          ? undefined
+          : Number(deliveryZoneDraft.estimatedMinutes),
+    };
+
+    if (await saveDeliveryZone(editingDeliveryZoneId, payload)) {
+      resetDeliveryZoneDraft();
+    }
+  };
+
+  const handleEditDeliveryZone = (zone) => {
+    setEditingDeliveryZoneId(zone._id);
+    setDeliveryZoneDraft({
+      name: zone.name,
+      pincodes: (zone.pincodes || []).join("\n"),
+      deliveryCharge: String(zone.deliveryCharge ?? 0),
+      minOrderAmount: String(zone.minOrderAmount ?? 0),
+      freeDeliveryAbove:
+        zone.freeDeliveryAbove == null ? "" : String(zone.freeDeliveryAbove),
+      estimatedMinutes:
+        zone.estimatedMinutes == null ? "" : String(zone.estimatedMinutes),
+      isActive: zone.isActive !== false,
+    });
+  };
+
+  const handleToggleDeliveryZone = async (zone) => {
+    await saveDeliveryZone(zone._id, {
+      name: zone.name,
+      pincodes: zone.pincodes || [],
+      deliveryCharge: zone.deliveryCharge ?? 0,
+      minOrderAmount: zone.minOrderAmount ?? 0,
+      freeDeliveryAbove: zone.freeDeliveryAbove,
+      estimatedMinutes: zone.estimatedMinutes,
+      isActive: !zone.isActive,
+    });
+  };
 
   const form = useForm({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      productname: "",
-      desription: "",
+      name: "",
+      slug: "",
+      sku: "",
+      brand: "Plant Milk Store",
       category: "",
+      subcategory: "",
+      shortDescription: "",
+      description: "",
+      barcode: "",
+      mrp: "",
+      sellingPrice: "",
+      taxRate: 0,
+      stock: 0,
+      lowStockThreshold: 10,
+      unit: "piece",
+      netQuantity: "",
+      weight: "",
+      ingredients: "",
+      allergens: "",
+      shelfLife: "",
+      storageInstructions: "",
+      manufacturingInfo: "",
+      expiryInfo: "",
+      nutrition: {
+        energyKcal: "",
+        fat: "",
+        saturatedFat: "",
+        carbohydrates: "",
+        sugars: "",
+        fibre: "",
+        protein: "",
+        salt: "",
+      },
+      isVegan: true,
+      isOrganic: false,
+      isFeatured: false,
+      isBestseller: false,
+      isNew: true,
+      isActive: true,
       heading1: "",
       desription1: "",
       heading2: "",
       desription2: "",
       qustion1: "",
       answer1: "",
-      price: "",
+      seoTitle: "",
+      seoDescription: "",
+      seoKeywords: "",
     },
   });
 
   const handleImageChange = (e) => {
     const file = e.target.files[0];
+    if (file && !file.type.startsWith("image/")) {
+      setImage(null);
+      setImageError("Choose an image file.");
+      return;
+    }
     setImage(file);
+    setImageError(file ? "" : "A primary product image is required.");
+  };
+
+  const handleGalleryChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.some((file) => !file.type.startsWith("image/"))) {
+      setGalleryImages([]);
+      toast({
+        title: "Invalid gallery file",
+        description: "Gallery files must all be images.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (files.length > 10) {
+      setGalleryImages([]);
+      toast({
+        title: "Too many gallery images",
+        description: "You can upload up to 10 additional images.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setGalleryImages(files);
   };
   
 
   const onSubmit = async (data) => {
-    const success = await addProduct(data, image);
+    if (!image) {
+      setImageError("A primary product image is required.");
+      return;
+    }
+
+    const splitValues = (value) =>
+      value
+        .split(/[\n,]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+    const nutrition = Object.fromEntries(
+      Object.entries(data.nutrition).filter(([, value]) => value !== ""),
+    );
+    const payload = {
+      ...data,
+      ingredients: splitValues(data.ingredients || ""),
+      allergens: splitValues(data.allergens || ""),
+      nutrition,
+      seo: {
+        title: data.seoTitle,
+        description: data.seoDescription,
+        keywords: splitValues(data.seoKeywords || ""),
+      },
+    };
+
+    const success = await addProduct(payload, image, galleryImages);
     if (success) {
       form.reset();
       setImage(null);
+      setGalleryImages([]);
+      setImageError("");
       setShowAddProductForm(false);
     }
   };
 
-  const pendingOrders = orders.filter(
-    (order) => order.status === "Pending Payment"
+  const pendingOrders = orders.filter((order) =>
+    ["Pending Payment", "Pending", "Confirmed"].includes(order.status)
   );
-  const activeOrders = orders.filter((order) => order.status === "Active");
+  const activeOrders = orders.filter((order) =>
+    ["Processing", "Packed"].includes(order.status)
+  );
   const outForDeliveryOrders = orders.filter(
-    (order) => order.status === "Out for Delivery"
+    (order) => ["Assigned", "Out for Delivery"].includes(order.status)
   );
   const deliveredOrders = orders.filter(
     (order) => order.status === "Delivered"
@@ -423,8 +793,16 @@ function AdminDashboard() {
       {/* Sidebar */}
       <div className="w-64 bg-white shadow-lg flex flex-col">
         <div className="p-4">
-          <h2 className="text-2xl font-bold text-gray-800">Admin Dashboard</h2>
-          <p className="text-sm text-gray-600">Manage your platform</p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-800">Admin Dashboard</h2>
+              <p className="text-sm text-gray-600">Manage your platform</p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={handleLogout}>
+              <LogOut className="mr-2 h-4 w-4" />
+              Log out
+            </Button>
+          </div>
         </div>
         <Separator />
         <ScrollArea className="flex-1">
@@ -470,12 +848,28 @@ function AdminDashboard() {
               Delivery Boys
             </Button>
             <Button
+              variant={activeSection === "delivery-zones" ? "default" : "ghost"}
+              className="w-full justify-start"
+              onClick={() => setActiveSection("delivery-zones")}
+            >
+              <MapPin className="mr-2 h-4 w-4" />
+              Delivery Zones
+            </Button>
+            <Button
               variant={activeSection === "orders" ? "default" : "ghost"}
               className="w-full justify-start"
               onClick={() => setActiveSection("orders")}
             >
               <ShoppingCart className="mr-2 h-4 w-4" />
               Orders
+            </Button>
+            <Button
+              variant={activeSection === "reviews" ? "default" : "ghost"}
+              className="w-full justify-start"
+              onClick={() => setActiveSection("reviews")}
+            >
+              <Star className="mr-2 h-4 w-4" />
+              Reviews
             </Button>
             <Separator className="my-2" />
           </div>
@@ -491,7 +885,9 @@ function AdminDashboard() {
             {activeSection === "add-product" && "Add New Product"}
             {activeSection === "users" && "Manage Users"}
             {activeSection === "delivery-boys" && "Manage Delivery Boys"}
+            {activeSection === "delivery-zones" && "Manage Delivery Zones"}
             {activeSection === "orders" && "Manage Orders"}
+            {activeSection === "reviews" && "Moderate Reviews"}
           </h1>
 
           {loading && (
@@ -535,6 +931,59 @@ function AdminDashboard() {
                             <h3 className="font-semibold text-lg">{product.productname}</h3>
                             <p className="text-sm text-gray-500">{product.category}</p>
                             <p className="text-sm text-gray-600 line-clamp-2">{product.desription}</p>
+                            <div className="flex items-center gap-2">
+                              <label
+                                htmlFor={`stock-${product._id}`}
+                                className="text-sm font-medium"
+                              >
+                                Stock
+                              </label>
+                              <Input
+                                id={`stock-${product._id}`}
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={
+                                  stockDrafts[product._id] ??
+                                  product.stock ??
+                                  0
+                                }
+                                onChange={(event) =>
+                                  setStockDrafts((drafts) => ({
+                                    ...drafts,
+                                    [product._id]: event.target.value,
+                                  }))
+                                }
+                                className="w-24"
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleSaveStock(product)}
+                                disabled={
+                                  !Number.isSafeInteger(
+                                    Number(
+                                      stockDrafts[product._id] ??
+                                        product.stock ??
+                                        0,
+                                    ),
+                                  ) ||
+                                  Number(
+                                    stockDrafts[product._id] ??
+                                      product.stock ??
+                                      0,
+                                  ) < 0 ||
+                                  Number(
+                                    stockDrafts[product._id] ??
+                                      product.stock ??
+                                      0,
+                                  ) === Number(product.stock ?? 0)
+                                }
+                              >
+                                Save
+                              </Button>
+                            </div>
                             <div className="flex justify-between items-center">
                               <span className="font-bold">₹{product.price}</span>
                               <div className="flex space-x-2">
@@ -545,15 +994,14 @@ function AdminDashboard() {
                                       size="sm"
                                       disabled={loading}
                                     >
-                                      Delete
+                                      Deactivate
                                     </Button>
                                   </AlertDialogTrigger>
                                   <AlertDialogContent>
                                     <AlertDialogHeader>
                                       <AlertDialogTitle>Are you sure?</AlertDialogTitle>
                                       <AlertDialogDescription>
-                                        This action cannot be undone. This will permanently delete the product
-                                        "{product.productname}" from the database.
+                                        This action will deactivate &quot;{product.productname}&quot; and hide it from the storefront.
                                       </AlertDialogDescription>
                                     </AlertDialogHeader>
                                     <AlertDialogFooter>
@@ -588,16 +1036,40 @@ function AdminDashboard() {
             >
               <Card className="shadow-lg">
                 <CardHeader>
-                  <div className="flex justify-between items-center">
-                    <CardTitle>Add New Product</CardTitle>
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <CardTitle>Product catalog</CardTitle>
+                      <p className="text-sm text-muted-foreground">
+                        Add product details, pricing, inventory, and storefront content.
+                      </p>
+                    </div>
                     <Button onClick={() => setShowAddProductForm(true)}>
-                      Open Form
+                      <PlusCircle className="mr-2 h-4 w-4" />
+                      Create product
                     </Button>
                   </div>
                 </CardHeader>
-                <CardContent>
-                  <p className="text-gray-600">
-                    Click the button to add a new product to the inventory.
+                <CardContent className="grid gap-4 md:grid-cols-3">
+                  <div className="rounded-lg border p-4">
+                    <p className="text-sm font-medium">Catalog fields</p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Complete product identity, descriptions, and category.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-4">
+                    <p className="text-sm font-medium">Pricing & inventory</p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Set selling price, available stock, and low-stock threshold.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-4">
+                    <p className="text-sm font-medium">Storefront details</p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Add images, product information, nutrition, and search metadata.
+                    </p>
+                  </div>
+                  <p className="text-sm text-muted-foreground md:col-span-3">
+                    Products with zero stock will appear as out of stock on the storefront.
                   </p>
                 </CardContent>
               </Card>
@@ -606,224 +1078,429 @@ function AdminDashboard() {
                 onOpenChange={setShowAddProductForm}
               >
                 <SheetContent
-                  className="w-full sm:max-w-2xl overflow-auto"
+                  className="w-full overflow-y-auto sm:max-w-4xl"
                   side="right"
                 >
-                  <SheetHeader>
-                    <SheetTitle>Add New Product</SheetTitle>
+                  <SheetHeader className="border-b pb-4">
+                    <SheetTitle>Create a product</SheetTitle>
+                    <p className="text-sm text-muted-foreground">
+                      Fields marked required are needed to publish a product.
+                    </p>
                   </SheetHeader>
                   <Form {...form}>
                     <form
                       onSubmit={form.handleSubmit(onSubmit)}
-                      className="space-y-6 p-4"
+                      className="space-y-5 py-5"
                     >
-                      <FormField
-                        control={form.control}
-                        name="productname"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Product Name</FormLabel>
-                            <FormControl>
-                              <Input
-                                placeholder="Enter product name"
-                                {...field}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="desription"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Main Description</FormLabel>
-                            <FormControl>
-                              <Textarea
-                                placeholder="Enter main product description"
-                                {...field}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="category"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Category</FormLabel>
-                            <Select
-                              onValueChange={field.onChange}
-                              defaultValue={field.value}
-                            >
-                              <FormControl>
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Select a category" />
-                                </SelectTrigger>
-                              </FormControl>
-                              <SelectContent>
-                                <SelectItem value="Oat Drink">
-                                  Oat Drink
-                                </SelectItem>
-                                <SelectItem value="Chilled Oat Drinks">
-                                  Chilled Oat Drinks
-                                </SelectItem>
-                                <SelectItem value="Cooking">Cooking</SelectItem>
-                                <SelectItem value="Spread">Spread</SelectItem>
-                                <SelectItem value="Oatgurt">Oatgurt</SelectItem>
-                                <SelectItem value="Ice Cream">
-                                  Ice Cream
-                                </SelectItem>
-                                <SelectItem value="Soft Serve">
-                                  Soft Serve
-                                </SelectItem>
-                              </SelectContent>
-                            </Select>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <div className="space-y-6 p-4 border rounded-lg">
-                        <h2 className="text-xl font-semibold">Section 1</h2>
-                        <FormField
+                      <section className="space-y-4 rounded-xl border p-4">
+                        <div>
+                          <h2 className="text-lg font-semibold">Product identity</h2>
+                          <p className="text-sm text-muted-foreground">
+                            Core catalog information and descriptions.
+                          </p>
+                        </div>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <ProductFormField
+                            control={form.control}
+                            name="name"
+                            label="Product name *"
+                            placeholder="e.g. Barista oat drink"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="brand"
+                            label="Brand *"
+                            placeholder="Brand name"
+                          />
+                          <FormField
+                            control={form.control}
+                            name="category"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Category *</FormLabel>
+                                <Select
+                                  value={field.value}
+                                  onValueChange={field.onChange}
+                                >
+                                  <FormControl>
+                                    <SelectTrigger>
+                                      <SelectValue placeholder="Choose a category" />
+                                    </SelectTrigger>
+                                  </FormControl>
+                                  <SelectContent>
+                                    {productCategories.map((category) => (
+                                      <SelectItem key={category} value={category}>
+                                        {category}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="subcategory"
+                            label="Subcategory"
+                            placeholder="Optional subcategory"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="sku"
+                            label="SKU"
+                            placeholder="e.g. OAT-BAR-1L"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="slug"
+                            label="URL slug"
+                            placeholder="barista-oat-drink"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="barcode"
+                            label="Barcode"
+                            placeholder="Product barcode"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="shortDescription"
+                            label="Short description"
+                            placeholder="A short summary for product cards"
+                            multiline
+                            rows={3}
+                          />
+                        </div>
+                        <ProductFormField
                           control={form.control}
-                          name="heading1"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Heading 1</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter first heading"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
+                          name="description"
+                          label="Full description *"
+                          placeholder="Describe the product"
+                          multiline
                         />
-                        <FormField
-                          control={form.control}
-                          name="desription1"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Description 1</FormLabel>
-                              <FormControl>
-                                <Textarea
-                                  placeholder="Enter first section description"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <div className="space-y-6 p-4 border rounded-lg">
-                        <h2 className="text-xl font-semibold">Section 2</h2>
-                        <FormField
-                          control={form.control}
-                          name="heading2"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Heading 2</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter second heading"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name="desription2"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Description 2</FormLabel>
-                              <FormControl>
-                                <Textarea
-                                  placeholder="Enter second section description"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <div className="space-y-6 p-4 border rounded-lg">
-                        <h2 className="text-xl font-semibold">FAQ</h2>
-                        <FormField
-                          control={form.control}
-                          name="qustion1"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Question 1</FormLabel>
-                              <FormControl>
-                                <Input
-                                  placeholder="Enter question"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name="answer1"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Answer 1</FormLabel>
-                              <FormControl>
-                                <Textarea
-                                  placeholder="Enter answer"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <FormField
-                        control={form.control}
-                        name="price"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Price</FormLabel>
-                            <FormControl>
-                              <Input
+                      </section>
+
+                      <section className="space-y-4 rounded-xl border p-4">
+                        <div>
+                          <h2 className="text-lg font-semibold">Product images</h2>
+                          <p className="text-sm text-muted-foreground">
+                            Add one required cover image and up to 10 gallery images.
+                          </p>
+                        </div>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div className="space-y-2">
+                            <FormLabel htmlFor="product-cover">Cover image *</FormLabel>
+                            <Input
+                              id="product-cover"
+                              type="file"
+                              accept="image/*"
+                              onChange={handleImageChange}
+                              className="cursor-pointer"
+                            />
+                            {image && (
+                              <p className="text-sm text-muted-foreground">
+                                Selected: {image.name}
+                              </p>
+                            )}
+                            {imageError && (
+                              <p className="text-sm text-destructive">{imageError}</p>
+                            )}
+                          </div>
+                          <div className="space-y-2">
+                            <FormLabel htmlFor="product-gallery">Gallery images</FormLabel>
+                            <Input
+                              id="product-gallery"
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              onChange={handleGalleryChange}
+                              className="cursor-pointer"
+                            />
+                            <p className="text-sm text-muted-foreground">
+                              {galleryImages.length
+                                ? `${galleryImages.length} image(s) selected`
+                                : "Optional"}
+                            </p>
+                          </div>
+                        </div>
+                      </section>
+
+                      <section className="space-y-4 rounded-xl border p-4">
+                        <div>
+                          <h2 className="text-lg font-semibold">Pricing & inventory</h2>
+                          <p className="text-sm text-muted-foreground">
+                            Stock is a whole-number quantity. Zero means out of stock.
+                          </p>
+                        </div>
+                        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                          <ProductFormField
+                            control={form.control}
+                            name="mrp"
+                            label="MRP *"
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            placeholder="0.00"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="sellingPrice"
+                            label="Selling price *"
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            placeholder="0.00"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="taxRate"
+                            label="Tax rate (%)"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="stock"
+                            label="Available stock *"
+                            type="number"
+                            min="0"
+                            step="1"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="lowStockThreshold"
+                            label="Low-stock alert at"
+                            type="number"
+                            min="0"
+                            step="1"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="unit"
+                            label="Unit *"
+                            placeholder="piece, pack, bottle"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="netQuantity"
+                            label="Net quantity"
+                            placeholder="e.g. 1 L"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="weight"
+                            label="Weight"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder="Weight in kg"
+                          />
+                        </div>
+                      </section>
+
+                      <section className="space-y-4 rounded-xl border p-4">
+                        <div>
+                          <h2 className="text-lg font-semibold">Product attributes</h2>
+                          <p className="text-sm text-muted-foreground">
+                            Ingredients, nutrition, storage, and catalog flags.
+                          </p>
+                        </div>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <ProductFormField
+                            control={form.control}
+                            name="ingredients"
+                            label="Ingredients"
+                            placeholder="Separate ingredients with commas or new lines"
+                            multiline
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="allergens"
+                            label="Allergens"
+                            placeholder="Separate allergens with commas or new lines"
+                            multiline
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="shelfLife"
+                            label="Shelf life"
+                            placeholder="e.g. 12 months"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="storageInstructions"
+                            label="Storage instructions"
+                            placeholder="e.g. Keep refrigerated after opening"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="manufacturingInfo"
+                            label="Manufacturing information"
+                            placeholder="Optional manufacturing details"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="expiryInfo"
+                            label="Expiry information"
+                            placeholder="e.g. See pack for best-before date"
+                          />
+                        </div>
+                        <div>
+                          <h3 className="mb-3 text-sm font-medium">
+                            Nutrition per 100 g / 100 ml
+                          </h3>
+                          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                            {[
+                              ["energyKcal", "Energy (kcal)"],
+                              ["fat", "Fat (g)"],
+                              ["saturatedFat", "Saturated fat (g)"],
+                              ["carbohydrates", "Carbohydrates (g)"],
+                              ["sugars", "Sugars (g)"],
+                              ["fibre", "Fibre (g)"],
+                              ["protein", "Protein (g)"],
+                              ["salt", "Salt (g)"],
+                            ].map(([name, label]) => (
+                              <ProductFormField
+                                key={name}
+                                control={form.control}
+                                name={`nutrition.${name}`}
+                                label={label}
                                 type="number"
-                                placeholder="Enter price"
-                                {...field}
+                                min="0"
+                                step="0.01"
                               />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <div className="space-y-2">
-                        <FormLabel>Product Image</FormLabel>
-                        <Input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleImageChange}
-                          className="cursor-pointer"
+                            ))}
+                          </div>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          <ProductFlagField
+                            control={form.control}
+                            name="isVegan"
+                            label="Vegan"
+                          />
+                          <ProductFlagField
+                            control={form.control}
+                            name="isOrganic"
+                            label="Organic"
+                          />
+                          <ProductFlagField
+                            control={form.control}
+                            name="isFeatured"
+                            label="Featured"
+                          />
+                          <ProductFlagField
+                            control={form.control}
+                            name="isBestseller"
+                            label="Bestseller"
+                          />
+                          <ProductFlagField
+                            control={form.control}
+                            name="isNew"
+                            label="Mark as new"
+                          />
+                          <ProductFlagField
+                            control={form.control}
+                            name="isActive"
+                            label="Active in catalog"
+                          />
+                        </div>
+                      </section>
+
+                      <section className="space-y-4 rounded-xl border p-4">
+                        <div>
+                          <h2 className="text-lg font-semibold">Storefront content</h2>
+                          <p className="text-sm text-muted-foreground">
+                            These sections power the existing product detail page.
+                          </p>
+                        </div>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <ProductFormField
+                            control={form.control}
+                            name="heading1"
+                            label="Section 1 heading *"
+                            placeholder="e.g. Why you will love it"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="desription1"
+                            label="Section 1 content *"
+                            placeholder="First product detail section"
+                            multiline
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="heading2"
+                            label="Section 2 heading *"
+                            placeholder="e.g. Ingredients and use"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="desription2"
+                            label="Section 2 content *"
+                            placeholder="Second product detail section"
+                            multiline
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="qustion1"
+                            label="FAQ question *"
+                            placeholder="A common customer question"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="answer1"
+                            label="FAQ answer *"
+                            placeholder="Answer the question"
+                            multiline
+                          />
+                        </div>
+                      </section>
+
+                      <section className="space-y-4 rounded-xl border p-4">
+                        <div>
+                          <h2 className="text-lg font-semibold">Search metadata</h2>
+                          <p className="text-sm text-muted-foreground">
+                            Optional SEO information for this product.
+                          </p>
+                        </div>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <ProductFormField
+                            control={form.control}
+                            name="seoTitle"
+                            label="SEO title"
+                            placeholder="Search result title"
+                          />
+                          <ProductFormField
+                            control={form.control}
+                            name="seoKeywords"
+                            label="SEO keywords"
+                            placeholder="Separate keywords with commas"
+                          />
+                        </div>
+                        <ProductFormField
+                          control={form.control}
+                          name="seoDescription"
+                          label="SEO description"
+                          placeholder="Short description for search engines"
+                          multiline
+                          rows={3}
                         />
+                      </section>
+
+                      <div className="sticky bottom-0 -mx-1 flex flex-col-reverse gap-3 border-t bg-background/95 py-4 backdrop-blur sm:flex-row sm:justify-end">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setShowAddProductForm(false)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button type="submit" disabled={loading}>
+                          {loading ? "Saving product..." : "Save product"}
+                        </Button>
                       </div>
-                      <Button
-                        type="submit"
-                        className="w-full"
-                        disabled={loading}
-                      >
-                        {loading ? "Adding Product..." : "Add Product"}
-                      </Button>
                     </form>
                   </Form>
                 </SheetContent>
@@ -971,6 +1648,247 @@ function AdminDashboard() {
             </motion.div>
           )}
 
+          {activeSection === "delivery-zones" && !loading && (
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3 }}
+              className="space-y-6"
+            >
+              <Card className="shadow-lg">
+                <CardHeader>
+                  <CardTitle>
+                    {editingDeliveryZoneId
+                      ? "Edit delivery zone"
+                      : "Add delivery zone"}
+                  </CardTitle>
+                  <p className="text-sm text-muted-foreground">
+                    Add the pincodes you actually serve. Checkout uses these
+                    active zones to determine delivery availability and fees.
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  <form
+                    onSubmit={handleSaveDeliveryZone}
+                    className="space-y-4"
+                  >
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="space-y-1 text-sm font-medium">
+                        Zone name *
+                        <Input
+                          required
+                          value={deliveryZoneDraft.name}
+                          onChange={(event) =>
+                            setDeliveryZoneDraft((draft) => ({
+                              ...draft,
+                              name: event.target.value,
+                            }))
+                          }
+                          placeholder="e.g. Surat city"
+                        />
+                      </label>
+                      <label className="space-y-1 text-sm font-medium">
+                        Delivery pincodes *
+                        <Textarea
+                          required
+                          value={deliveryZoneDraft.pincodes}
+                          onChange={(event) =>
+                            setDeliveryZoneDraft((draft) => ({
+                              ...draft,
+                              pincodes: event.target.value,
+                            }))
+                          }
+                          placeholder={"395001\n395002"}
+                          rows={3}
+                        />
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          Comma- or line-separated six-digit pincodes. Each active
+                          pincode can belong to only one zone.
+                        </span>
+                      </label>
+                      <label className="space-y-1 text-sm font-medium">
+                        Delivery charge (₹)
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          required
+                          value={deliveryZoneDraft.deliveryCharge}
+                          onChange={(event) =>
+                            setDeliveryZoneDraft((draft) => ({
+                              ...draft,
+                              deliveryCharge: event.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="space-y-1 text-sm font-medium">
+                        Minimum order (₹)
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          required
+                          value={deliveryZoneDraft.minOrderAmount}
+                          onChange={(event) =>
+                            setDeliveryZoneDraft((draft) => ({
+                              ...draft,
+                              minOrderAmount: event.target.value,
+                            }))
+                          }
+                        />
+                      </label>
+                      <label className="space-y-1 text-sm font-medium">
+                        Free delivery above (₹)
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={deliveryZoneDraft.freeDeliveryAbove}
+                          onChange={(event) =>
+                            setDeliveryZoneDraft((draft) => ({
+                              ...draft,
+                              freeDeliveryAbove: event.target.value,
+                            }))
+                          }
+                          placeholder="Optional"
+                        />
+                      </label>
+                      <label className="space-y-1 text-sm font-medium">
+                        Estimated delivery time (minutes)
+                        <Input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={deliveryZoneDraft.estimatedMinutes}
+                          onChange={(event) =>
+                            setDeliveryZoneDraft((draft) => ({
+                              ...draft,
+                              estimatedMinutes: event.target.value,
+                            }))
+                          }
+                          placeholder="Optional"
+                        />
+                      </label>
+                    </div>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={deliveryZoneDraft.isActive}
+                        onChange={(event) =>
+                          setDeliveryZoneDraft((draft) => ({
+                            ...draft,
+                            isActive: event.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 accent-primary"
+                      />
+                      Available to customers at checkout
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit" disabled={deliveryZoneSaving}>
+                        {deliveryZoneSaving
+                          ? "Saving zone..."
+                          : editingDeliveryZoneId
+                            ? "Save changes"
+                            : "Add zone"}
+                      </Button>
+                      {editingDeliveryZoneId && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={resetDeliveryZoneDraft}
+                          disabled={deliveryZoneSaving}
+                        >
+                          Cancel edit
+                        </Button>
+                      )}
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+
+              <Card className="shadow-lg">
+                <CardHeader>
+                  <CardTitle>Configured delivery zones</CardTitle>
+                  <p className="text-sm text-muted-foreground">
+                    {deliveryZones.filter((zone) => zone.isActive).length} active
+                    {" · "}
+                    {deliveryZones.length} total
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  {deliveryZonesLoading ? (
+                    <p className="text-sm text-muted-foreground">
+                      Loading delivery zones...
+                    </p>
+                  ) : deliveryZones.length === 0 ? (
+                    <div className="rounded-lg border border-dashed p-6 text-center">
+                      <MapPin className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
+                      <p className="font-medium">No delivery zones configured</p>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        Add your first zone with the pincodes you deliver to.
+                        Until then, checkout will mark all addresses unavailable.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {deliveryZones.map((zone) => (
+                        <div
+                          key={zone._id}
+                          className="flex flex-col gap-4 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between"
+                        >
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-semibold">{zone.name}</h3>
+                              <Badge
+                                variant={zone.isActive ? "default" : "secondary"}
+                              >
+                                {zone.isActive ? "Active" : "Inactive"}
+                              </Badge>
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                              Pincodes: {(zone.pincodes || []).join(", ")}
+                            </p>
+                            <p className="text-sm text-muted-foreground">
+                              Fee ₹{Number(zone.deliveryCharge || 0).toFixed(2)}
+                              {" · "}
+                              Minimum ₹{Number(zone.minOrderAmount || 0).toFixed(2)}
+                              {zone.freeDeliveryAbove != null &&
+                                ` · Free above ₹${Number(zone.freeDeliveryAbove).toFixed(2)}`}
+                              {zone.estimatedMinutes != null &&
+                                ` · ${zone.estimatedMinutes} min`}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleEditDeliveryZone(zone)}
+                              disabled={deliveryZoneSaving}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              variant={zone.isActive ? "secondary" : "default"}
+                              size="sm"
+                              onClick={() => handleToggleDeliveryZone(zone)}
+                              disabled={deliveryZoneSaving}
+                            >
+                              {zone.isActive ? "Deactivate" : "Activate"}
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </motion.div>
+          )}
+
           {/* Orders Section */}
           {activeSection === "orders" && !loading && (
             <motion.div
@@ -1019,18 +1937,25 @@ function AdminDashboard() {
                                   {order.deliveryAddress.state}
                                 </p>
                               </div>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="mt-2 bg-yellow-50 hover:bg-yellow-100 text-yellow-700"
-                                onClick={() =>
-                                  updateOrderStatus(order._id, "Active")
-                                }
-                                disabled={loading}
-                              >
-                                <CheckCircle className="h-4 w-4 mr-2" />
-                                Mark as Active
-                              </Button>
+                              {order.paymentStatus === "Paid" &&
+                              ["Pending", "Confirmed"].includes(order.status) ? (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="mt-2 bg-yellow-50 hover:bg-yellow-100 text-yellow-700"
+                                  onClick={() =>
+                                    updateOrderStatus(order._id, "Processing")
+                                  }
+                                  disabled={loading}
+                                >
+                                  <CheckCircle className="h-4 w-4 mr-2" />
+                                  Start Processing
+                                </Button>
+                              ) : (
+                                <Badge variant="outline" className="mt-2">
+                                  Awaiting payment
+                                </Badge>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -1084,11 +2009,18 @@ function AdminDashboard() {
                                   <SelectValue placeholder="Assign Delivery" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  {deliveryBoys.map((db) => (
+                                  {deliveryBoys
+                                    .filter(
+                                      (db) =>
+                                        db.status === "active" &&
+                                        db.isAvailable &&
+                                        !db.userId?.isBlocked
+                                    )
+                                    .map((db) => (
                                     <SelectItem key={db._id} value={db._id}>
                                       {db.userId.name}
                                     </SelectItem>
-                                  ))}
+                                    ))}
                                 </SelectContent>
                               </Select>
                             </div>
@@ -1101,14 +2033,14 @@ function AdminDashboard() {
                   {/* Out for Delivery Orders */}
                   <div className="bg-white p-6 rounded-lg shadow-sm border">
                     <h3 className="text-xl font-semibold mb-4 flex items-center text-orange-600">
-                      <TruckIcon className="mr-2 h-6 w-6" /> Out for Delivery
+                      <TruckIcon className="mr-2 h-6 w-6" /> Assigned / Out for Delivery
                       <Badge className="ml-2 bg-orange-100 text-orange-800">
                         {outForDeliveryOrders.length}
                       </Badge>
                     </h3>
                     {outForDeliveryOrders.length === 0 ? (
                       <p className="text-gray-500 italic">
-                        No orders out for delivery.
+                        No assigned or in-transit orders.
                       </p>
                     ) : (
                       <ScrollArea className="h-[200px] pr-4">
@@ -1140,18 +2072,24 @@ function AdminDashboard() {
                                   {order.deliveryAddress.state}
                                 </p>
                               </div>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="mt-2 bg-orange-50 hover:bg-orange-100 text-orange-700"
-                                onClick={() =>
-                                  updateOrderStatus(order._id, "Delivered")
-                                }
-                                disabled={loading}
-                              >
-                                <CheckCircle className="h-4 w-4 mr-2" />
-                                Mark as Delivered
-                              </Button>
+                              {order.status === "Assigned" ? (
+                                <Badge variant="outline" className="mt-2">
+                                  Waiting for driver to start
+                                </Badge>
+                              ) : (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="mt-2 bg-orange-50 hover:bg-orange-100 text-orange-700"
+                                  onClick={() =>
+                                    updateOrderStatus(order._id, "Delivered")
+                                  }
+                                  disabled={loading}
+                                >
+                                  <CheckCircle className="h-4 w-4 mr-2" />
+                                  Mark as Delivered
+                                </Button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -1212,6 +2150,109 @@ function AdminDashboard() {
                   </div>
                 </CardContent>
               </Card>
+            </motion.div>
+          )}
+
+          {activeSection === "reviews" && !loading && (
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5 }}
+              className="space-y-4"
+            >
+              {reviews.length === 0 ? (
+                <Card>
+                  <CardContent className="p-6 text-gray-500">
+                    No product reviews have been submitted yet.
+                  </CardContent>
+                </Card>
+              ) : (
+                reviews.map((review) => (
+                  <Card key={review._id}>
+                    <CardHeader>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <CardTitle className="text-lg">
+                            {review.productId?.productname || "Product"}
+                          </CardTitle>
+                          <p className="mt-1 text-sm text-gray-500">
+                            {review.userId?.name || "Customer"} ·{" "}
+                            {new Date(review.createdAt).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <Badge
+                          className={
+                            review.isApproved && review.isPublished
+                              ? "bg-green-100 text-green-800"
+                              : review.isApproved
+                                ? "bg-gray-100 text-gray-800"
+                                : "bg-yellow-100 text-yellow-800"
+                          }
+                        >
+                          {!review.isApproved
+                            ? "Awaiting approval"
+                            : review.isPublished
+                              ? "Published"
+                              : "Hidden"}
+                        </Badge>
+                      </div>
+                    </CardHeader>
+                    <CardContent>
+                      <div
+                        className="mb-2 flex"
+                        aria-label={`${review.rating} out of 5 stars`}
+                      >
+                        {[1, 2, 3, 4, 5].map((value) => (
+                          <Star
+                            key={value}
+                            size={16}
+                            className={
+                              value <= review.rating
+                                ? "fill-yellow-400 text-yellow-500"
+                                : "text-gray-300"
+                            }
+                          />
+                        ))}
+                      </div>
+                      {review.title && (
+                        <p className="font-medium">{review.title}</p>
+                      )}
+                      <p className="mt-1 whitespace-pre-wrap text-sm text-gray-700">
+                        {review.comment}
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        {!review.isApproved ? (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              moderateReview(review._id, {
+                                isApproved: true,
+                                isPublished: true,
+                              })
+                            }
+                            disabled={loading}
+                          >
+                            Approve and publish
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              moderateReview(review._id, {
+                                isPublished: !review.isPublished,
+                              })
+                            }
+                            disabled={loading}
+                          >
+                            {review.isPublished ? "Hide review" : "Publish review"}
+                          </Button>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))
+              )}
             </motion.div>
           )}
         </div>

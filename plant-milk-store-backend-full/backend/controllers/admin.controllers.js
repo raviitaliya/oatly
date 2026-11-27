@@ -6,45 +6,76 @@ import PDFDocument from "pdfkit";
 import { DeliveryBoy } from "../models/deliveryProfile.model.js";
 import { User } from "../models/user.model.js";
 
-export const LoginAdmin = async (req, res) => {
-  const { email, password } = req.body;
-  try {
-    const Email = "oatly@milk.com";
-    const Password = "oatly123";
+const parseJsonField = (value, fallback) => {
+  if (value == null || value === "") return fallback;
+  return typeof value === "string" ? JSON.parse(value) : value;
+};
 
-    if (Email == email && Password == password) {
-      return res.status(200).json(200, "User Logged in Successfully");
-    } else {
-      return res.status(400).json(400, "User Logged in Failed");
+const parseListField = (value) => {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
+  if (!value) return [];
+
+  try {
+    const parsed = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      return parsed.map((item) => String(item).trim()).filter(Boolean);
     }
-  } catch (error) {
-    return res.status(500).json({
-      status: 500,
-      message: "Error while logging in",
-      error: error.message,
-    });
+  } catch {
+    // Text input is also accepted as a comma/newline-separated list.
   }
+
+  return String(value)
+    .split(/[\n,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+};
+
+const parseBooleanField = (value, fallback) => {
+  if (value == null || value === "") return fallback;
+  return value === true || value === "true" || value === "1";
 };
 
 export const AddProudct = async (req, res) => {
-  const {
-    productname,
-    desription,
-    category,
-    heading1,
-    desription1,
-    heading2,
-    desription2,
-    qustion1,
-    answer1,
-    price,
-  } = req.body;
-
   try {
+    const {
+      name,
+      productname: submittedProductName,
+      description,
+      desription: submittedDescription,
+      category,
+      heading1,
+      desription1,
+      heading2,
+      desription2,
+      qustion1,
+      answer1,
+      mrp: submittedMrp,
+      sellingPrice: submittedSellingPrice,
+      price: submittedPrice,
+      stock: submittedStock,
+      lowStockThreshold: submittedLowStockThreshold,
+      taxRate: submittedTaxRate,
+      weight: submittedWeight,
+      nutrition: submittedNutrition,
+      seo: submittedSeo,
+    } = req.body;
+
+    const productname = name?.trim() || submittedProductName?.trim();
+    const productDescription = description?.trim() || submittedDescription?.trim();
+    const sellingPrice = Number(submittedSellingPrice ?? submittedPrice);
+    const mrp = Number(submittedMrp ?? submittedSellingPrice ?? submittedPrice);
+    const stock = Number(submittedStock ?? 0);
+    const lowStockThreshold = Number(submittedLowStockThreshold ?? 10);
+    const taxRate = Number(submittedTaxRate ?? 0);
+    const weight =
+      submittedWeight == null || submittedWeight === ""
+        ? undefined
+        : Number(submittedWeight);
+
     if (
       [
         productname,
-        desription,
+        productDescription,
         category,
         heading1,
         desription1,
@@ -52,7 +83,6 @@ export const AddProudct = async (req, res) => {
         desription2,
         qustion1,
         answer1,
-        price,
       ].some((field) => !field?.trim())
     ) {
       return res
@@ -60,12 +90,59 @@ export const AddProudct = async (req, res) => {
         .json({ status: 400, message: "All fields are required" });
     }
 
-    const imageLocalPath = req.files?.image[0]?.path;
+    if (!Number.isFinite(sellingPrice) || sellingPrice <= 0) {
+      return res.status(400).json({
+        status: 400,
+        message: "Selling price must be greater than zero",
+      });
+    }
+    if (!Number.isFinite(mrp) || mrp <= 0) {
+      return res.status(400).json({
+        status: 400,
+        message: "MRP must be greater than zero",
+      });
+    }
+    if (!Number.isSafeInteger(stock) || stock < 0) {
+      return res.status(400).json({
+        status: 400,
+        message: "Stock must be a non-negative whole number",
+      });
+    }
+    if (!Number.isSafeInteger(lowStockThreshold) || lowStockThreshold < 0) {
+      return res.status(400).json({
+        status: 400,
+        message: "Low-stock threshold must be a non-negative whole number",
+      });
+    }
+    if (!Number.isFinite(taxRate) || taxRate < 0) {
+      return res.status(400).json({
+        status: 400,
+        message: "Tax rate must be zero or greater",
+      });
+    }
+    if (weight !== undefined && (!Number.isFinite(weight) || weight < 0)) {
+      return res.status(400).json({
+        status: 400,
+        message: "Weight must be zero or greater",
+      });
+    }
+
+    const imageLocalPath = req.files?.image?.[0]?.path;
+    const galleryFiles = req.files?.gallery || [];
 
     if (!imageLocalPath) {
       return res
         .status(400)
-        .json({ status: 400, message: "Avatar file is required" });
+        .json({ status: 400, message: "A primary product image is required" });
+    }
+
+    if (
+      !req.files.image[0].mimetype.startsWith("image/") ||
+      galleryFiles.some((file) => !file.mimetype.startsWith("image/"))
+    ) {
+      return res
+        .status(400)
+        .json({ status: 400, message: "Product images must be image files" });
     }
 
     const image = await uploadOnCloudinary(imageLocalPath);
@@ -76,18 +153,94 @@ export const AddProudct = async (req, res) => {
         .json({ status: 500, message: "Failed to upload image" });
     }
 
+    const gallery = [image.url];
+    for (const file of galleryFiles) {
+      const uploadedImage = await uploadOnCloudinary(file.path);
+      if (!uploadedImage) {
+        return res.status(500).json({
+          status: 500,
+          message: "Failed to upload a gallery image",
+        });
+      }
+      gallery.push(uploadedImage.url);
+    }
+
+    let nutrition;
+    let seo;
+    try {
+      nutrition = parseJsonField(submittedNutrition, {});
+      seo = parseJsonField(submittedSeo, {});
+    } catch {
+      return res.status(400).json({
+        status: 400,
+        message: "Nutrition and SEO data must be valid JSON",
+      });
+    }
+
+    if (!nutrition || typeof nutrition !== "object" || Array.isArray(nutrition)) {
+      return res.status(400).json({
+        status: 400,
+        message: "Nutrition data must be an object",
+      });
+    }
+    if (!seo || typeof seo !== "object" || Array.isArray(seo)) {
+      return res.status(400).json({
+        status: 400,
+        message: "SEO data must be an object",
+      });
+    }
+
+    const ingredients = parseListField(req.body.ingredients);
+    const allergens = parseListField(req.body.allergens);
+    const keywords = parseListField(seo.keywords);
+
     const product = await Product.create({
       productname,
-      desription,
-      category,
+      name: productname,
+      desription: productDescription,
+      description: productDescription,
+      shortDescription: req.body.shortDescription?.trim(),
+      category: category.trim(),
+      subcategory: req.body.subcategory?.trim(),
+      brand: req.body.brand?.trim() || "Plant Milk Store",
+      slug: req.body.slug?.trim() || undefined,
+      sku: req.body.sku?.trim() || undefined,
+      barcode: req.body.barcode?.trim() || undefined,
       image: image.url,
+      gallery,
+      mrp,
+      sellingPrice,
+      taxRate,
+      stock,
+      lowStockThreshold,
+      unit: req.body.unit?.trim() || "piece",
+      netQuantity: req.body.netQuantity?.trim(),
+      weight,
+      ingredients,
+      allergens,
+      nutrition,
+      shelfLife: req.body.shelfLife?.trim(),
+      storageInstructions: req.body.storageInstructions?.trim(),
+      manufacturingInfo: req.body.manufacturingInfo?.trim(),
+      expiryInfo: req.body.expiryInfo?.trim(),
+      isVegan: parseBooleanField(req.body.isVegan, true),
+      isOrganic: parseBooleanField(req.body.isOrganic, false),
+      isFeatured: parseBooleanField(req.body.isFeatured, false),
+      isBestseller: parseBooleanField(req.body.isBestseller, false),
+      isNew: parseBooleanField(req.body.isNew, true),
+      isActive: parseBooleanField(req.body.isActive, true),
       heading1,
       desription1,
       heading2,
       desription2,
       qustion1,
       answer1,
-      price,
+      price: String(sellingPrice),
+      seo: {
+        title: seo.title?.trim() || undefined,
+        description: seo.description?.trim() || undefined,
+        keywords,
+      },
     });
 
     return res.status(201).json({

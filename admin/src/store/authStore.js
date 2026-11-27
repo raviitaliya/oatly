@@ -1,39 +1,82 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import api from '@/api/api'
 
-const useAuthStore = create(
-  persist(
-    (set) => ({
-      isAuthenticated: false,
-      user: null,
-      login: async (email, password) => {
-        try {
-          const response = await fetch('http://localhost:8000/api/admin/login', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ email, password }),
-          })
+const useAuthStore = create((set) => ({
+  isAuthenticated: false,
+  isCheckingAuth: true,
+  authError: null,
+  user: null,
+  login: async (email, password) => {
+    set({ authError: null })
+    try {
+      const response = await api.post('/auth/login', { email, password })
+      if (response.data.user?.role !== 'admin') {
+        throw new Error('This account does not have administrator access')
+      }
 
-          if (response.status === 200) {
-            set({ isAuthenticated: true, user: { email } })
-            return true
-          } else {
-            throw new Error('Invalid credentials')
-          }
-        } catch (error) {
-          throw error
-        }
-      },
-      logout: () => {
-        set({ isAuthenticated: false, user: null })
-      },
-    }),
-    {
-      name: 'admin-auth-storage',
+      set({
+        isAuthenticated: true,
+        isCheckingAuth: false,
+        user: response.data.user,
+      })
+      return true
+    } catch (error) {
+      set({
+        isAuthenticated: false,
+        isCheckingAuth: false,
+        user: null,
+      })
+      throw new Error(
+        error.response?.data?.message || error.message || 'Unable to log in'
+      )
     }
-  )
-)
+  },
+  checkAuth: async () => {
+    set({ isCheckingAuth: true, authError: null })
+    try {
+      const response = await api.get('/auth/check-auth')
+      const user = response.data.user
+      if (user?.role !== 'admin') {
+        set({
+          isAuthenticated: false,
+          isCheckingAuth: false,
+          user: null,
+        })
+        return false
+      }
 
-export default useAuthStore ;
+      set({
+        isAuthenticated: true,
+        isCheckingAuth: false,
+        user,
+      })
+      return true
+    } catch (error) {
+      const status = error.response?.status
+      set({
+        isAuthenticated: false,
+        isCheckingAuth: false,
+        authError:
+          status === 401 || status === 403
+            ? null
+            : error.response?.data?.message || 'Unable to verify admin session',
+        user: null,
+      })
+      return false
+    }
+  },
+  logout: async () => {
+    try {
+      await api.post('/auth/logout')
+    } finally {
+      set({
+        isAuthenticated: false,
+        isCheckingAuth: false,
+        authError: null,
+        user: null,
+      })
+    }
+  },
+}))
+
+export default useAuthStore

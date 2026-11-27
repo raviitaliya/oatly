@@ -1,7 +1,12 @@
 import express from "express";
-import { verifyToken, authorize } from "../middleware/verifyToken.js";
+import {
+  authorize,
+  verifyActiveUser,
+  verifyToken,
+} from "../middleware/verifyToken.js";
 import {
   listZones,
+  listManagedZones,
   createZone,
   updateZone,
   listSlots,
@@ -10,7 +15,32 @@ import {
 const r = express.Router();
 r.get("/zones", listZones);
 r.get("/slots", listSlots);
-r.post("/zones", verifyToken, authorize("admin"), createZone);
-r.put("/zones/:id", verifyToken, authorize("admin"), updateZone);
-r.post("/slots", verifyToken, authorize("admin"), createSlot);
+r.get(
+  "/zones/admin",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  listManagedZones,
+);
+r.post(
+  "/zones",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  createZone,
+);
+r.put(
+  "/zones/:id",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  updateZone,
+);
+r.post(
+  "/slots",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  createSlot,
+);
 export default r;

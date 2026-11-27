@@ -8,7 +8,21 @@ import {
   sendResetSuccessfullEmail,
 } from "../email/email.js";
 import Crypto from "crypto";
-import jwt from "jsonwebtoken";
+import { createNotification } from "../utils/createNotification.js";
+
+const serializeUser = (user) => {
+  const data = user.toObject();
+  [
+    "password",
+    "verificationToken",
+    "verificationTokenExpiresAt",
+    "resetPasswordToken",
+    "resetPasswordExpires",
+    "fcmTokens",
+    "__v",
+  ].forEach((field) => delete data[field]);
+  return data;
+};
 
 export const signup = async (req, res) => {
   const {
@@ -25,7 +39,6 @@ export const signup = async (req, res) => {
     country,
     zipcode,
     primaryMobile,
-    role,
   } = req.body;
 
   try {
@@ -66,7 +79,7 @@ export const signup = async (req, res) => {
 
     const hashedPassword = await bcryptjs.hash(password, 10);
     const verificationToken = Math.floor(
-      100000 + Math.random() * 9000
+      100000 + Math.random() * 900000
     ).toString();
 
     const user = new User({
@@ -84,38 +97,31 @@ export const signup = async (req, res) => {
       primaryMobile,
       verificationToken,
       verificationTokenExpiresAt: Date.now() + 24 * 60 * 60 * 1000,
-      role: role || "user",
+      role: "user",
     });
 
     await user.save();
-
-    generateTokenAndSetCookie(res, user._id, user.role);
 
     await sendVerificationEmail(user.email, verificationToken);
 
     res.status(200).json({
       success: true,
       message: "User created successfully",
-      user: {
-        ...user._doc,
-        password: undefined,
-      },
+      user: serializeUser(user),
     });
   } catch (error) {
-    res.status(500).json({ success: false, mesage: error.message });
+    res.status(500).json({ success: false, message: error.message });
   }
 };
 
 export const verifyEmail = async (req, res) => {
-  const { code } = req.body;
-  // console.log(code);
+  const { code, email } = req.body;
   try {
     const user = await User.findOne({
+      email,
       verificationToken: code,
       verificationTokenExpiresAt: { $gt: Date.now() },
     });
-
-    console.log(user);
 
     if (!user) {
       return res.status(400).json({
@@ -133,13 +139,10 @@ export const verifyEmail = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Email is sent Successfully",
-      user: {
-        ...user._doc,
-        password: undefined,
-      },
+      user: serializeUser(user),
     });
   } catch (error) {
-    res.status(400).json({ success: false, mesage: error.message });
+    res.status(400).json({ success: false, message: error.message });
   }
 };
 
@@ -162,10 +165,23 @@ export const login = async (req, res) => {
     if (!isPasswordValid) {
       return res
         .status(400)
-        .json({ success: false, message: "Invalid credntials" });
+        .json({ success: false, message: "Invalid credentials" });
     }
 
-    const token = generateTokenAndSetCookie(res, user._id, user.role);
+    if (!user.isVerified) {
+      return res.status(403).json({
+        success: false,
+        message: "Please verify your email before signing in",
+      });
+    }
+    if (user.isBlocked) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is blocked",
+      });
+    }
+
+    generateTokenAndSetCookie(res, user._id, user.role);
 
     user.lastLogin = new Date();
     await user.save();
@@ -173,14 +189,14 @@ export const login = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Logged in Successfully",
-      user: {
-        ...user._doc,
-        password: undefined,
-      },
-      token,
+      user: serializeUser(user),
     });
   } catch (error) {
     console.log("Error in login:", error);
+    res.status(500).json({
+      success: false,
+      message: "Unable to sign in right now",
+    });
   }
 };
 
@@ -301,23 +317,7 @@ export const upadatePassword = async (req, res) => {
 
 export const checkAuth = async (req, res) => {
   try {
-    console.log("Cookies:", req.cookies);
-    console.log("Raw Cookie Header:", req.headers.cookie);
-
-    const token = req.cookies?.token;
-
-    console.log("Token in checkAuth:", token);
-
-    if (!token) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized",
-      });
-    }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    const user = await User.findById(decoded.userId).select("-password");
+    const user = await User.findById(req.userId);
 
     if (!user) {
       return res.status(404).json({
@@ -325,19 +325,70 @@ export const checkAuth = async (req, res) => {
         message: "User not found",
       });
     }
+    if (!user.isVerified || user.isBlocked) {
+      return res.status(403).json({
+        success: false,
+        message: user.isBlocked
+          ? "Your account is blocked"
+          : "Please verify your email before signing in",
+      });
+    }
 
     res.status(200).json({
       success: true,
       message: "User authenticated successfully",
-      user,
+      user: serializeUser(user),
     });
   } catch (error) {
-    console.error("Error in checkAuth:", error.message);
-
     res.status(500).json({
       success: false,
       message: error.message,
     });
+  }
+};
+
+export const updateProfile = async (req, res) => {
+  try {
+    const allowedFields = [
+      "name",
+      "mobile",
+      "address1",
+      "address2",
+      "city",
+      "state",
+      "country",
+      "zipcode",
+      "primaryMobile",
+    ];
+    const updates = {};
+    for (const field of allowedFields) {
+      if (req.body[field] !== undefined) updates[field] = req.body[field];
+    }
+    if (Object.keys(updates).length === 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "No profile fields supplied" });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.userId,
+      { $set: updates },
+      { new: true, runValidators: true },
+    );
+    if (!user)
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found" });
+    void createNotification({
+      io: req.io,
+      userId: req.userId,
+      title: "Profile updated",
+      message: "Your account profile was updated successfully.",
+      type: "account",
+    });
+    res.json({ success: true, user: serializeUser(user) });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
   }
 };
 export const fetchAllUser = async (req, res) => {

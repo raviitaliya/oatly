@@ -1,4 +1,3 @@
-import React from "react";
 import oat5 from "../assets/home/oat5.svg";
 import semi from "../assets/home/semi.jpg";
 import canvasChocolate from "../assets/home/canvas-chocolate.jpg";
@@ -19,8 +18,8 @@ const CanvasSection6 = () => {
 
       <div className="absolute w-[48.84vh] left-0 top-[3%] transition-transform hover:scale-105 duration-300 ">
         <a
-          href="/our-products/oat-drink/676cfb7a00be0a4c614c01e7"
-          aria-label="/our-products/oat-drink/676cfb7a00be0a4c614c01e7"
+          href="/our-products/oat-drink"
+          aria-label="Browse oat drinks"
           className="block cursor-hand"
         >
           <div className="relative w-full overflow-hidden">
@@ -37,8 +36,8 @@ const CanvasSection6 = () => {
 
       <div className="absolute w-[48.84vh] left-[44.4vh] top-[3%] transition-transform hover:scale-105 duration-300">
         <a
-          href="/our-products/oat-drink/676d64745987460b4d1627ef"
-          aria-label="/our-products/oat-drink/676d64745987460b4d1627ef"
+          href="/our-products/oat-drink"
+          aria-label="Browse oat drinks"
           className="block cursor-hand"
         >
           <div className="relative w-full overflow-hidden">

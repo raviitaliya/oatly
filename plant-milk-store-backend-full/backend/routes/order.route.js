@@ -1,6 +1,10 @@
 // routes/order.routes.js
 import express from "express";
-import { authorize, verifyToken } from "../middleware/verifyToken.js";
+import {
+  authorize,
+  verifyActiveUser,
+  verifyToken,
+} from "../middleware/verifyToken.js";
 import {
   assignOrder,
   autoAssignOrder,
@@ -30,9 +34,33 @@ router.get(
 );
 
 // Admin routes
-router.post("/:orderId/assign-delivery-boy", assignOrder);
-router.post("/auto-assign", verifyToken, authorize("admin"), autoAssignOrder);
-router.get("/", getAllOrders);
-router.patch("/:orderId/status", updateOrderStatus);
+router.post(
+  "/:orderId/assign-delivery-boy",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  assignOrder,
+);
+router.post(
+  "/auto-assign",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  autoAssignOrder,
+);
+router.get(
+  "/",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  getAllOrders,
+);
+router.patch(
+  "/:orderId/status",
+  verifyToken,
+  authorize("admin"),
+  verifyActiveUser,
+  updateOrderStatus,
+);
 
 export default router;

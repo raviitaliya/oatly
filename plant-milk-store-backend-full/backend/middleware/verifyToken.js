@@ -15,6 +15,7 @@ export const verifyToken = (req, res, next) => {
   try {
     const decoded = Jwt.verify(token, process.env.JWT_SECRET);
     req.userId = decoded.userId;
+    req.userRole = decoded.role;
     req.user = { id: decoded.userId, _id: decoded.userId, role: decoded.role };
     next();
   } catch (error) {
@@ -37,11 +38,23 @@ export const authorize = (...roles) => {
   };
 };
 
-export const blockUserMiddleware = async (req, res, next) => {
+export const verifyActiveUser = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id); 
-    if (user && user.isBlocked) {
-      return res.status(403).json({ success: false, message: "Your account is blocked" });
+    const user = await User.findById(req.userId).select("role isBlocked");
+    if (!user) {
+      return res
+        .status(401)
+        .json({ success: false, message: "Account is no longer available" });
+    }
+    if (user.isBlocked) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Your account is blocked" });
+    }
+    if (user.role !== req.user.role) {
+      return res
+        .status(403)
+        .json({ success: false, message: "Account permissions have changed" });
     }
     next();
   } catch (error) {

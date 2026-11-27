@@ -26,6 +26,25 @@ const addressSchema = new mongoose.Schema({
   fullName: String, mobile: String, addressId: { type: mongoose.Schema.Types.ObjectId, ref: "Address" },
 }, { _id: false });
 
+const locationSchema = new mongoose.Schema({
+  type: { type: String, enum: ["Point"], required: true },
+  coordinates: {
+    type: [Number],
+    required: true,
+    validate: {
+      validator: (coordinates) =>
+        coordinates.length === 2 &&
+        Number.isFinite(coordinates[0]) &&
+        Number.isFinite(coordinates[1]) &&
+        coordinates[0] >= -180 &&
+        coordinates[0] <= 180 &&
+        coordinates[1] >= -90 &&
+        coordinates[1] <= 90,
+      message: "Location must contain valid [longitude, latitude] coordinates",
+    },
+  },
+}, { _id: false });
+
 const orderSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
   items: { type: [itemSchema], required: true },
@@ -46,7 +65,7 @@ const orderSchema = new mongoose.Schema({
   status: { type: String, default: "Pending", enum: ["Pending Payment", "Pending", "Confirmed", "Processing", "Packed", "Assigned", "Out for Delivery", "Delivered", "Cancelled", "Failed", "Refunded", "Returned"] },
   statusHistory: { type: [statusHistorySchema], default: [] },
   deliveryBoyId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryBoy" },
-  location: { type: { type: String, enum: ["Point"], default: "Point" }, coordinates: { type: [Number], default: undefined } },
+  location: { type: locationSchema, default: undefined },
   assignedAt: Date, deliveredAt: Date, cancelledAt: Date, cancelReason: String,
   trackingNumber: String, notes: String, invoiceNumber: String,
   idempotencyKey: { type: String, index: true, sparse: true },
@@ -57,11 +76,10 @@ orderSchema.index({ userId: 1, createdAt: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ razorpayOrderId: 1 });
 
-orderSchema.pre("save", function(next) {
+orderSchema.pre("save", function() {
   if (this.isNew && (!this.statusHistory || this.statusHistory.length === 0)) {
     this.statusHistory = [{ status: this.status, changedAt: new Date() }];
   }
-  next();
 });
 
 export const Order = mongoose.models.Order || mongoose.model("Order", orderSchema);

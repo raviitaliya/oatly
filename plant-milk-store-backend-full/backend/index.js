@@ -4,7 +4,9 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import { Server } from "socket.io";
 import http from "http";
+import jwt from "jsonwebtoken";
 import connectDB from "./db/connectDB.js";
+import { User } from "./models/user.model.js";
 import authRoutes from "./routes/auth.route.js";
 import adminRoutes from "./routes/admin.route.js";
 import paymentRoutes from "./routes/payment.route.js";
@@ -46,6 +48,25 @@ const io = new Server(server, {
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
     credentials: true,
   },
+});
+io.use(async (socket, next) => {
+  const tokenCookie = (socket.handshake.headers.cookie || "")
+    .split(";")
+    .map((cookie) => cookie.trim())
+    .find((cookie) => cookie.startsWith("token="));
+  if (!tokenCookie) return next();
+
+  try {
+    const token = decodeURIComponent(tokenCookie.slice("token=".length));
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.userId).select("role isBlocked");
+    if (user && !user.isBlocked && user.role === decoded.role) {
+      socket.data.userId = String(user._id);
+    }
+  } catch (error) {
+    console.warn("Socket connected without an authenticated user:", error.message);
+  }
+  next();
 });
 const PORT = process.env.PORT || 8000;
 
@@ -125,6 +146,9 @@ app.use((_req, res) =>
 );
 
 io.on("connection", (socket) => {
+  if (socket.data.userId) {
+    socket.join(`user:${socket.data.userId}`);
+  }
   socket.on("trackOrder", (orderId) => {
     if (orderId) socket.join(String(orderId));
   });

@@ -1,4 +1,3 @@
-import React from "react";
 import globle from "../assets/home/globle.png";
 import couple from "../assets/home/couple.jpg";
 
@@ -19,7 +18,7 @@ const CanvasSection2 = () => {
       </div>
 
       <a
-        href="/our-products/oat-drink/6ad1bb46f020bd3750461dca"
+        href="/our-products/oat-drink"
         className="absolute w-[42.18vh] left-[17.88vh] bottom-0 block transition-transform hover:scale-105 duration-300 cursor-hand"
       >
         <div className="relative w-full overflow-hidden">

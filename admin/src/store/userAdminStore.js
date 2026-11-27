@@ -1,34 +1,21 @@
 import { create } from "zustand";
 import { toast } from "@/hooks/use-toast";
-import api from "@/api/api";
+import api, { API_BASE_URL } from "@/api/api";
 import { io } from "socket.io-client";
-import axios from "axios";
 
-const API = "http://localhost:8000/api";
-
-const socket = io("http://localhost:8000");
-
-const apiInstance = axios.create({
-  baseURL: API,
-  headers: {
-    "Content-Type": "application/json",
-  },
-});
-
-// Add interceptor to include auth token
-apiInstance.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
+const socket = io(new URL(API_BASE_URL, window.location.origin).origin, {
+  withCredentials: true,
 });
 
 export const useAdminStore = create((set) => ({
   products: [],
   users: [],
   orders: [],
+  reviews: [],
   deliveryBoys: [],
+  deliveryZones: [],
+  deliveryZonesLoading: false,
+  deliveryZoneSaving: false,
   loading: false,
   error: null,
   token: null,
@@ -81,16 +68,22 @@ export const useAdminStore = create((set) => ({
   },
 
   // Add Product Action
-  addProduct: async (productData, image) => {
+  addProduct: async (productData, image, galleryImages = []) => {
     set({ loading: true, error: null });
     try {
       const formData = new FormData();
-      Object.keys(productData).forEach((key) => {
-        formData.append(key, productData[key]);
+      Object.entries(productData).forEach(([key, value]) => {
+        if (value === undefined || value === null) return;
+        const serializedValue =
+          typeof value === "object" ? JSON.stringify(value) : String(value);
+        formData.append(key, serializedValue);
       });
       if (image) {
         formData.append("image", image);
       }
+      galleryImages.forEach((galleryImage) => {
+        formData.append("gallery", galleryImage);
+      });
 
       const response = await api.post("/admin/addProduct", formData, {
         headers: {
@@ -98,9 +91,9 @@ export const useAdminStore = create((set) => ({
         },
       });
 
-      if (response.data) {
+      if (response.data.product) {
         set((state) => ({
-          products: [...state.products, response.data],
+          products: [...state.products, response.data.product],
           loading: false,
         }));
         toast({
@@ -109,6 +102,7 @@ export const useAdminStore = create((set) => ({
         });
         return true;
       }
+      throw new Error("The server did not return the created product");
     } catch (error) {
       set({
         error: error.message || "Something went wrong",
@@ -120,17 +114,6 @@ export const useAdminStore = create((set) => ({
         variant: "destructive",
       });
       return false;
-    }
-  },
-
-  
-  login: async (email, password) => {
-    // eslint-disable-next-line no-useless-catch
-    try {
-      const response = await api.post('/auth/login', { email, password });
-      return response.data;
-    } catch (error) {
-      throw error;
     }
   },
 
@@ -222,7 +205,7 @@ export const useAdminStore = create((set) => ({
   deleteDeliveryBoy: async (userId) => {
     set({ loading: true, error: null });
     try {
-      await api.delete(`/delivery_boy/delivery-boys/${userId}`);
+      await api.delete(`/delivery_boy/${userId}`);
       set((state) => ({
         deliveryBoys: state.deliveryBoys.filter(
           (db) => db.userId._id !== userId
@@ -231,7 +214,7 @@ export const useAdminStore = create((set) => ({
       }));
       toast({
         title: "Success",
-        description: "Delivery boy deleted successfully",
+        description: "Delivery boy deactivated successfully",
       });
     } catch (error) {
       set({
@@ -247,10 +230,67 @@ export const useAdminStore = create((set) => ({
     }
   },
 
+  fetchDeliveryZones: async () => {
+    set({ deliveryZonesLoading: true, error: null });
+    try {
+      const response = await api.get("/delivery/zones/admin");
+      set({
+        deliveryZones: response.data.zones || [],
+        deliveryZonesLoading: false,
+      });
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to fetch delivery zones";
+      set({ error: message, deliveryZonesLoading: false });
+      toast({
+        title: "Error",
+        description: message,
+        variant: "destructive",
+      });
+    }
+  },
+
+  saveDeliveryZone: async (zoneId, zoneData) => {
+    set({ deliveryZoneSaving: true, error: null });
+    try {
+      const response = zoneId
+        ? await api.put(`/delivery/zones/${zoneId}`, zoneData)
+        : await api.post("/delivery/zones", zoneData);
+      const savedZone = response.data.zone;
+      set((state) => ({
+        deliveryZones: zoneId
+          ? state.deliveryZones
+              .map((zone) => (zone._id === zoneId ? savedZone : zone))
+              .sort((a, b) => a.name.localeCompare(b.name))
+          : [...state.deliveryZones, savedZone].sort((a, b) =>
+              a.name.localeCompare(b.name),
+            ),
+        deliveryZoneSaving: false,
+      }));
+      toast({
+        title: "Success",
+        description: zoneId
+          ? "Delivery zone updated"
+          : "Delivery zone created",
+      });
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to save delivery zone";
+      set({ error: message, deliveryZoneSaving: false });
+      toast({
+        title: "Error",
+        description: message,
+        variant: "destructive",
+      });
+      return false;
+    }
+  },
+
   toggleBlockDeliveryBoy: async (userId) => {
     set({ loading: true, error: null });
     try {
-      await api.patch(`/delivery_boy/delivery-boys/${userId}/block`);
+      await api.patch(`/delivery_boy/${userId}/block`);
       set((state) => ({
         deliveryBoys: state.deliveryBoys.map((db) =>
           db.userId._id === userId
@@ -300,10 +340,50 @@ export const useAdminStore = create((set) => ({
     }
   },
 
+  fetchReviews: async () => {
+    set({ loading: true, error: null });
+    try {
+      const response = await api.get("/reviews/admin");
+      set({ reviews: response.data.reviews || [], loading: false });
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to fetch product reviews";
+      set({ error: message, loading: false });
+      toast({
+        title: "Error",
+        description: message,
+        variant: "destructive",
+      });
+    }
+  },
+
+  moderateReview: async (reviewId, changes) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await api.patch(`/reviews/${reviewId}`, changes);
+      set((state) => ({
+        reviews: state.reviews.map((review) =>
+          review._id === reviewId ? response.data.review : review
+        ),
+        loading: false,
+      }));
+      toast({ title: "Success", description: "Review moderation updated" });
+    } catch (error) {
+      const message =
+        error.response?.data?.message || "Failed to update review";
+      set({ error: message, loading: false });
+      toast({
+        title: "Error",
+        description: message,
+        variant: "destructive",
+      });
+    }
+  },
+
   updateOrderStatus: async (orderId, status) => {
     set({ loading: true, error: null });
     try {
-      const response = await api.patch(`/orders/${orderId}/status`, { status });
+      await api.patch(`/orders/${orderId}/status`, { status });
       set((state) => ({
         orders: state.orders.map((order) =>
           order._id === orderId ? { ...order, status } : order
@@ -328,14 +408,14 @@ export const useAdminStore = create((set) => ({
   assignDeliveryBoy: async (orderId, deliveryBoyId) => {
     set({ loading: true, error: null });
     try {
-      const response = await api.patch(
+      const response = await api.post(
         `/orders/${orderId}/assign-delivery-boy`,
         { deliveryBoyId }
       );
       set((state) => ({
         orders: state.orders.map((order) =>
           order._id === orderId
-            ? { ...order, deliveryBoyId, status: "Out for Delivery" }
+            ? response.data.order
             : order
         ),
         loading: false,
@@ -476,17 +556,17 @@ export const useAdminStore = create((set) => ({
   },
 
   // Add export functionality
-  exportAnalytics: async (type) => {
+  exportAnalytics: async () => {
     set({ loading: true, error: null });
     try {
-      const response = await api.get(`/admin/analytics/export/${type}`, {
-        responseType: 'blob'
+      const response = await api.get("/admin/report", {
+        responseType: "blob",
       });
 
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${type}_report.csv`);
+      link.setAttribute("download", "sales_report.pdf");
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -497,13 +577,15 @@ export const useAdminStore = create((set) => ({
       });
       set({ loading: false });
     } catch (error) {
+      const message =
+        error.response?.data?.message || error.message || "Failed to export report";
       set({
-        error: "Failed to export report",
+        error: message,
         loading: false
       });
       toast({
         title: "Error",
-        description: "Failed to export report",
+        description: message,
         variant: "destructive"
       });
     }
@@ -531,6 +613,39 @@ export const useAdminStore = create((set) => ({
         description: error.response?.data?.message || "Failed to fetch products",
         variant: "destructive",
       });
+    }
+  },
+
+  updateProductStock: async (productId, stock) => {
+    try {
+      const quantity = Number(stock);
+      if (!Number.isSafeInteger(quantity) || quantity < 0) {
+        throw new Error("Stock must be a non-negative whole number");
+      }
+
+      const response = await api.put(`/admin/v2/products/${productId}`, {
+        stock: quantity,
+      });
+      set((state) => ({
+        products: state.products.map((product) =>
+          product._id === productId ? response.data.product : product,
+        ),
+      }));
+      toast({
+        title: "Success",
+        description: "Product stock updated",
+      });
+      return true;
+    } catch (error) {
+      const message =
+        error.response?.data?.message || error.message || "Failed to update stock";
+      set({ error: message });
+      toast({
+        title: "Error",
+        description: message,
+        variant: "destructive",
+      });
+      return false;
     }
   },
 

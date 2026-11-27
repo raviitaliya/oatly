@@ -77,7 +77,7 @@ productSchema.index({
 productSchema.index({ category: 1, isActive: 1, createdAt: -1 });
 productSchema.index({ stock: 1, isActive: 1 });
 
-productSchema.pre("validate", function (next) {
+productSchema.pre("validate", function () {
   if (!this.name && this.productname) this.name = this.productname;
   if (!this.description && this.desription) this.description = this.desription;
   if (this.sellingPrice == null && this.price != null && this.price !== "")
@@ -86,7 +86,6 @@ productSchema.pre("validate", function (next) {
     this.mrp = this.sellingPrice;
   if (!this.image && this.gallery?.length) this.image = this.gallery[0];
   if (!this.gallery?.length && this.image) this.gallery = [this.image];
-  next();
 });
 
 export const Product =
