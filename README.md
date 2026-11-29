@@ -4,7 +4,7 @@ Plant-based dairy e-commerce application with a React storefront, admin panel, E
 
 The deployment configuration in this repository uses `plant-milk-store-backend-full/backend` as the API. The older `backend` folder is not used by these container and Kubernetes manifests.
 
-For complete PowerShell startup, operations, and release commands, see the [project runbook](docs/PROJECT_RUNBOOK.md). For the system context, components, deployment topology, and production limitations, see the [high-level design](docs/HIGH_LEVEL_DESIGN.md).
+For complete PowerShell startup, operations, and release commands, see the [project runbook](docs/PROJECT_RUNBOOK.md). For the system context, components, deployment topology, and production limitations, see the [high-level design](docs/HIGH_LEVEL_DESIGN.md). For an interview-ready walkthrough of the development and deployment approach, see the [interview guide](docs/INTERVIEW_GUIDE.md).
 
 ## One-click local runner
 
@@ -14,7 +14,9 @@ Start Docker Desktop, then double-click the single launcher file `run-oatly.bat`
 .\run-oatly.bat
 ```
 
-The launcher creates a local `.env` with a generated JWT secret only if needed, builds and starts the Docker Compose stack, then opens the storefront and admin pages. Run `.\run-oatly.bat status` to check services or `.\run-oatly.bat stop` to stop them without deleting MongoDB data.
+The launcher creates a local `.env` with a generated JWT secret only if needed, builds app images and applies saved source changes, starts the Compose stack, then opens the storefront and admin pages. Save your code before running it. Run `.\run-oatly.bat rebuild` for a slower clean build without Docker cache, `.\run-oatly.bat status` to check services, or `.\run-oatly.bat stop` to stop them without deleting MongoDB data.
+
+The local runner rebuilds only this machine's images. A production deployment must separately publish the rebuilt images and deploy them through the configured CI/CD pipeline; restarting existing production containers alone does not update their image.
 
 ## Run locally with Docker Compose
 
@@ -43,7 +45,7 @@ Prerequisites: Docker Desktop with the Linux container engine running.
    - Backend health: <http://localhost:8000/health>
    - Bundled Compose MongoDB in Compass: `mongodb://127.0.0.1:27018/Oatly`
 
-To use your existing Windows MongoDB server and its data, set `MONGODB_URI=mongodb://host.docker.internal:27017/Oatly` in the ignored root `.env`; connect Compass to `mongodb://localhost:27017/Oatly`. To use the bundled Compose MongoDB instead, leave `MONGODB_URI` blank and connect Compass to port `27018`. When running the backend directly on Windows, its URI is `mongodb://127.0.0.1:27018/Oatly`. The hostnames differ because a container cannot use `localhost` to reach a service running on Windows.
+To use your existing Windows MongoDB server and its data, set `MONGODB_URI=mongodb://host.docker.internal:27017/Oatly` in the ignored root `.env`; connect Compass to `mongodb://localhost:27017/Oatly`. The template defaults to the bundled Compose MongoDB at `mongodb://mongo:27017`; connect Compass to that database on port `27018`. When running the backend directly on Windows, its URI is `mongodb://127.0.0.1:27018/Oatly`. The hostnames differ because a container cannot use `localhost` to reach a service running on Windows.
 
 Compose exposes the local MongoDB port only on loopback. Its data persists in the `mongo-data` volume. `docker compose down` keeps the database; `docker compose down -v` deletes it.
 

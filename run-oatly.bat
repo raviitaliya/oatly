@@ -3,7 +3,7 @@ setlocal
 pushd "%~dp0"
 set "EXIT_CODE=0"
 
-if not "%~1"=="" if /I not "%~1"=="start" if /I not "%~1"=="status" if /I not "%~1"=="stop" goto usage
+if not "%~1"=="" if /I not "%~1"=="start" if /I not "%~1"=="rebuild" if /I not "%~1"=="status" if /I not "%~1"=="stop" goto usage
 
 where docker >nul 2>nul
 if errorlevel 1 (
@@ -50,8 +50,21 @@ if errorlevel 1 (
   goto done
 )
 
-echo Building and starting Oatly...
-docker compose up --build -d
+if /I "%~1"=="rebuild" (
+  echo Clean rebuilding Oatly images from the saved source files...
+  docker compose build --no-cache backend frontend admin
+) else (
+  echo Building Oatly images and applying saved source changes...
+  docker compose build backend frontend admin
+)
+if errorlevel 1 (
+  echo Oatly image build failed. Check the Docker output above.
+  set "EXIT_CODE=1"
+  goto done
+)
+
+echo Starting Oatly...
+docker compose up -d
 if errorlevel 1 (
   echo Oatly did not start successfully. Check the Docker output above.
   set "EXIT_CODE=1"
@@ -88,7 +101,7 @@ if errorlevel 1 (
 goto done
 
 :usage
-echo Usage: run-oatly.bat [start^|status^|stop]
+echo Usage: run-oatly.bat [start^|rebuild^|status^|stop]
 set "EXIT_CODE=2"
 
 :done
