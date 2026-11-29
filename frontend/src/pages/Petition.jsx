@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import petition from "../assets/Footer/Petition.svg";
+import petition from "../assets/Footer/petition.svg";
 import petition2 from "../assets/Footer/petition2.svg";
 import petition3 from "../assets/Footer/petition3.jpg";
 import petition4 from "../assets/Footer/petition4.svg";

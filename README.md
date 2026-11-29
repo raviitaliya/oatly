@@ -1,88 +1,118 @@
 # Oatly
 
-Plant-based dairy e-commerce web application built using the MERN stack.
+Plant-based dairy e-commerce application with a React storefront, admin panel, Express API, MongoDB, and Socket.IO.
 
-## 📄 Documentation
+The deployment configuration in this repository uses `plant-milk-store-backend-full/backend` as the API. The older `backend` folder is not used by these container and Kubernetes manifests.
 
-[Project Documentation](https://docs.google.com/document/d/1e2d-Yw3VK4YT1WzLzOm8OaMOwKsAkaC_1FbW4a9pGgA/edit?usp=sharing)
+For complete PowerShell startup, operations, and release commands, see the [project runbook](docs/PROJECT_RUNBOOK.md). For the system context, components, deployment topology, and production limitations, see the [high-level design](docs/HIGH_LEVEL_DESIGN.md).
 
----
+## One-click local runner
 
-## 🚀 Overview
+Start Docker Desktop, then double-click the single launcher file `run-oatly.bat` from File Explorer:
 
-Oatly is a full-stack e-commerce platform for purchasing plant-based dairy products online.  
-The application provides secure authentication, online payments, real-time order tracking, and admin management features.
+```powershell
+.\run-oatly.bat
+```
 
----
+The launcher creates a local `.env` with a generated JWT secret only if needed, builds and starts the Docker Compose stack, then opens the storefront and admin pages. Run `.\run-oatly.bat status` to check services or `.\run-oatly.bat stop` to stop them without deleting MongoDB data.
 
-## ✨ Features
+## Run locally with Docker Compose
 
-- User Sign Up & Sign In
-- Password Reset
-- Add to Cart
-- Razorpay Payment Integration
-- Real-Time Order Tracking using Socket.io
-- Admin Panel
-- User & Delivery Management
-- Responsive Design
+Prerequisites: Docker Desktop with the Linux container engine running.
 
----
+1. Copy the environment template and create a private JWT secret:
 
-## 🛠️ Tech Stack
+   ```powershell
+   Copy-Item .env.example .env
+   $jwtSecret = node -e "process.stdout.write(require('crypto').randomBytes(48).toString('base64url'))"
+   (Get-Content .env) -replace '^JWT_SECRET=.*$', "JWT_SECRET=$jwtSecret" | Set-Content .env
+   ```
 
-### Frontend
-- React.js
-- Zustand
-- Tailwind CSS
+   Add credentials for optional email, Cloudinary, and Razorpay integrations to `.env` if you need them.
 
-### Backend
-- Node.js
-- Express.js
+2. Build and start the apps:
 
-### Database
-- MongoDB Atlas
+   ```powershell
+   docker compose up --build -d
+   docker compose ps
+   ```
 
-### Other Tools
-- Socket.io
-- Razorpay
-- JWT Authentication
+3. Open:
+   - Storefront: <http://localhost:5173>
+   - Admin panel: <http://localhost:5174>
+   - Backend health: <http://localhost:8000/health>
+   - Bundled Compose MongoDB in Compass: `mongodb://127.0.0.1:27018/Oatly`
 
----
+To use your existing Windows MongoDB server and its data, set `MONGODB_URI=mongodb://host.docker.internal:27017/Oatly` in the ignored root `.env`; connect Compass to `mongodb://localhost:27017/Oatly`. To use the bundled Compose MongoDB instead, leave `MONGODB_URI` blank and connect Compass to port `27018`. When running the backend directly on Windows, its URI is `mongodb://127.0.0.1:27018/Oatly`. The hostnames differ because a container cannot use `localhost` to reach a service running on Windows.
 
+Compose exposes the local MongoDB port only on loopback. Its data persists in the `mongo-data` volume. `docker compose down` keeps the database; `docker compose down -v` deletes it.
 
-🔐 Environment Variables
+## Kubernetes deployment
 
-Create a .env file inside the Backend folder.
+The manifests under `deploy/kubernetes` are for a local development cluster. They deploy the API, both web apps, and a single authenticated MongoDB instance with a persistent volume claim. The local cluster uses HTTP and development cookie settings. Do not expose this setup to the public internet as-is; configure TLS ingress, `NODE_ENV=production`, `CLIENT_URLS`, managed database backups, and production secrets first.
 
-PORT=8000
+Prerequisites:
+- Kubernetes cluster and `kubectl`
+- An NGINX Ingress Controller installed in the cluster
+- Docker images built into a runtime available to the cluster
 
-MONGODB_URI=your_mongodb_uri
+Enable the Minikube ingress add-on if using Minikube:
 
-EMAIL_USER=your_email
+```powershell
+minikube addons enable ingress
+```
 
-EMAIL_PASS=your_email_password
+Build the images from the repository root:
 
-JWT_SECRET=your_jwt_secret
+```powershell
+docker build -f plant-milk-store-backend-full/backend/Dockerfile -t oatly-backend:local .
+docker build -f frontend/Dockerfile --build-arg VITE_API_BASE_URL=/api -t oatly-frontend:local .
+docker build -f admin/Dockerfile --build-arg VITE_API_BASE_URL=/api -t oatly-admin:local .
+```
 
-CLIENT_URL=http://localhost:5173
+For Minikube, load the images into its container runtime:
 
-CLOUDINARY_CLOUD_NAME=your_cloud_name
+```powershell
+minikube image load oatly-backend:local
+minikube image load oatly-frontend:local
+minikube image load oatly-admin:local
+```
 
-CLOUDINARY_API_KEY=your_cloudinary_api_key
+Create the namespace and Kubernetes secret before applying the manifests. The generated MongoDB password uses URL-safe characters for the connection URI:
 
-CLOUDINARY_API_SECRET=your_cloudinary_api_secret
+```powershell
+kubectl create namespace oatly --dry-run=client -o yaml | kubectl apply -f -
+$mongoUser = "oatly"
+$mongoPassword = node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))"
+$jwtSecret = node -e "process.stdout.write(require('crypto').randomBytes(48).toString('base64url'))"
+$mongoUri = "mongodb://${mongoUser}:${mongoPassword}@mongodb:27017/?authSource=admin"
+kubectl create secret generic oatly-secrets --namespace oatly `
+  --from-literal=MONGO_ROOT_USERNAME=$mongoUser `
+  --from-literal=MONGO_ROOT_PASSWORD=$mongoPassword `
+  --from-literal=MONGODB_URI=$mongoUri `
+  --from-literal=JWT_SECRET=$jwtSecret
+kubectl apply -k deploy/kubernetes
+kubectl get pods,services,ingress,pvc --namespace oatly
+```
 
-RAZORPAY_API_KEY=your_razorpay_api_key
+Configure local DNS for the ingress hostnames `oatly.local` and `admin.oatly.local` to resolve to the cluster ingress IP. For Minikube, use `minikube ip`; for other clusters, use the ingress controller's address. On Windows, add the host entries to `C:\Windows\System32\drivers\etc\hosts`. Then open:
+- Storefront: <http://oatly.local>
+- Admin panel: <http://admin.oatly.local>
 
-RAZORPAY_API_SECRET=your_razorpay_api_secret
+Set optional email, Cloudinary, Razorpay, and Firebase values as additional keys in the `oatly-secrets` Secret when those integrations are configured. For a private container registry, configure an image-pull Secret in the Kubernetes workloads before deploying.
 
-RAZORPAY_KEY_ID=your_razorpay_key_id
+## Jenkins pipeline
 
+The root `Jenkinsfile` checks backend syntax and Kubernetes manifests, installs locked frontend/admin dependencies, runs both production builds, and builds all three Docker images. Image publishing and Kubernetes deployment are opt-in build parameters:
 
-## ⚙️ Installation
+1. Configure a Jenkins agent with Git, Node.js/npm, Docker, and `kubectl` on its `PATH`. The Jenkins service account must be able to access the Docker engine.
+2. Create a Jenkins **Username with password** credential with ID `oatly-dockerhub` for Docker Hub.
+3. For cluster deploys, create a Jenkins **Secret file** credential with ID `oatly-kubeconfig`. Prepare the cluster, namespace, `oatly-secrets`, ingress controller, and image-pull access as described above.
+4. Create a Pipeline or Multibranch Pipeline job for this repository and run it. `PUSH_IMAGES` and `DEPLOY_TO_K8S` default to false. Set `IMAGE_NAMESPACE` to the Docker Hub username/organization to publish. Kubernetes deployment requires image publishing and runs only from the `main` branch. Make the three Docker Hub repositories public, or configure a Kubernetes image-pull Secret for private repositories before deploying.
 
-### Clone Repository
+Build images locally and inspect service logs with:
 
-```bash
-git clone https://github.com/raviitaliya/oatly.git
-cd oatly
+```powershell
+docker compose logs -f backend
+docker compose logs -f frontend admin
+```

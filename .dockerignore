@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+**/node_modules/
+**/dist/
+**/coverage/
+**/uploads/
+**/public/temp/
+**/.DS_Store
+**/*.log
+**/firebase-service-account.json
+desktop/
+doc/

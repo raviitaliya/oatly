@@ -4,13 +4,11 @@ import crypto from "crypto";
 import { User } from "../models/user.model.js";
 import { Order } from "../models/order.model.js";
 import { DeliveryBoy } from "../models/deliveryProfile.model.js";
-import Razorpay from "razorpay";
 import { createNotification } from "../utils/createNotification.js";
-
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_API_KEY,
-  key_secret: process.env.RAZORPAY_API_SECRET,
-});
+import {
+  getRazorpayClient,
+  getRazorpayCredentials,
+} from "../config/razorpay.config.js";
 
 export const createOrder = async (req, res) => {
   const { items, totalAmount, location } = req.body;
@@ -24,6 +22,8 @@ export const createOrder = async (req, res) => {
         .json({ success: false, message: "Only users can place orders" });
     }
 
+    const { key_id } = getRazorpayCredentials();
+    const razorpay = getRazorpayClient();
     const amountInPaise = Math.round(totalAmount * 100);
     const razorpayOrder = await razorpay.orders.create({
       amount: amountInPaise,
@@ -56,13 +56,15 @@ export const createOrder = async (req, res) => {
         orderId: razorpayOrder.id,
         amount: totalAmount,
         currency: "INR",
-        key: process.env.RAZORPAY_KEY_ID,
+        key: key_id,
         user: { name: user.name, email: user.email, mobile: user.mobile },
       },
       pendingOrder,
     });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res
+      .status(error.status || 500)
+      .json({ success: false, message: error.message });
   }
 };
 
@@ -78,11 +80,11 @@ export const verifyPayment = async (req, res) => {
   } = req.body;
   const userId = req.userId;
 
-  console.log("Received in verifyPayment:", req.body);
-
   try {
+    const { key_secret } = getRazorpayCredentials();
+    const razorpay = getRazorpayClient();
     const generatedSignature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_API_SECRET)
+      .createHmac("sha256", key_secret)
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest("hex");
 
@@ -136,7 +138,9 @@ export const verifyPayment = async (req, res) => {
     });
   } catch (error) {
     console.error("Error in verifyPayment:", error);
-    res.status(500).json({ success: false, message: error.message });
+    res
+      .status(error.status || 500)
+      .json({ success: false, message: error.message });
   }
 };
 

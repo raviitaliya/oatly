@@ -52,5 +52,8 @@ Configure `EMAIL_USER` and `EMAIL_PASS` in `.env`.
 3. If Firebase is needed, provide the service-account JSON through `FIREBASE_SERVICE_ACCOUNT_PATH` or `FIREBASE_SERVICE_ACCOUNT_JSON`.
 4. `npm run dev` for development or `npm start` for production-style start.
 
+`MONGODB_URI` is the MongoDB server connection URI; `DB_NAME` selects the database while preserving URI options such as `authSource`.
+For local development on Windows with the repository's Docker Compose MongoDB, set `MONGODB_URI=mongodb://127.0.0.1:27018/Oatly` and `DB_NAME=Oatly`. This same URI can be used in MongoDB Compass. When the backend itself runs in Compose, it must instead connect to the MongoDB service at `mongodb://mongo:27017`.
+
 ## Important security note
 The original ZIP contained live-looking database, email, Cloudinary, Razorpay and Firebase credentials. They are **not redistributed in this rebuilt ZIP**. Put your credentials in `.env` locally.

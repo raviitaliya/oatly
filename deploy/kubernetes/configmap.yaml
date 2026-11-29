@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oatly-config
+  namespace: oatly
+data:
+  NODE_ENV: development
+  PORT: "8000"
+  DB_NAME: Oatly
+  CLIENT_URL: http://oatly.local
+  CLIENT_URLS: http://oatly.local,http://admin.oatly.local
+  RATE_LIMIT_MAX: "500"

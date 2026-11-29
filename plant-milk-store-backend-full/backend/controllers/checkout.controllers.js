@@ -1,5 +1,4 @@
 import crypto from "crypto";
-import Razorpay from "razorpay";
 import { Cart } from "../models/cart.model.js";
 import { Product } from "../models/addProduct.model.js";
 import { ProductVariant } from "../models/productVariant.model.js";
@@ -13,11 +12,10 @@ import { User } from "../models/user.model.js";
 import { sendOrderConfirmationEmail } from "../email/email.js";
 import { DeliveryZone } from "../models/deliveryZone.model.js";
 import { createNotification } from "../utils/createNotification.js";
-
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_API_KEY,
-  key_secret: process.env.RAZORPAY_API_SECRET,
-});
+import {
+  getRazorpayClient,
+  getRazorpayCredentials,
+} from "../config/razorpay.config.js";
 
 async function priceCart(userId, couponCode = "") {
   const cart = await Cart.findOne({ userId }).lean();
@@ -81,6 +79,8 @@ async function priceCart(userId, couponCode = "") {
 
 export const createCheckout = async (req, res) => {
   try {
+    const { key_id } = getRazorpayCredentials();
+    const razorpay = getRazorpayClient();
     const user = await User.findById(req.userId);
     if (!user)
       return res
@@ -179,11 +179,11 @@ export const createCheckout = async (req, res) => {
         razorpayOrderId: rOrder.id,
         amount: total,
         currency: "INR",
-        key: process.env.RAZORPAY_API_KEY || process.env.RAZORPAY_KEY_ID,
+        key: key_id,
         order,
       });
   } catch (e) {
-    res.status(400).json({ success: false, message: e.message });
+    res.status(e.status || 400).json({ success: false, message: e.message });
   }
 };
 
@@ -210,8 +210,10 @@ export const verifyCheckout = async (req, res) => {
         message: "Payment already verified",
         order,
       });
+    const { key_secret } = getRazorpayCredentials();
+    const razorpay = getRazorpayClient();
     const expected = crypto
-      .createHmac("sha256", process.env.RAZORPAY_API_SECRET)
+      .createHmac("sha256", key_secret)
       .update(`${razorpay_order_id}|${razorpay_payment_id}`)
       .digest("hex");
     if (expected !== razorpay_signature)
@@ -319,6 +321,6 @@ export const verifyCheckout = async (req, res) => {
       order: fresh,
     });
   } catch (e) {
-    res.status(500).json({ success: false, message: e.message });
+    res.status(e.status || 500).json({ success: false, message: e.message });
   }
 };

@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useState } from "react"
 import { toast } from "@/hooks/use-toast"
-import axios from "axios"
+import api from "@/api/api"
 import {
   Select,
   SelectContent,
@@ -83,7 +83,7 @@ const AddProduct = () => {
       }
 
       // Make API call
-      const response = await axios.post("http://localhost:8000/api/admin/addProduct", formData, {
+      const response = await api.post("/admin/addProduct", formData, {
         headers: {
           "Content-Type": "multipart/form-data",
         },

@@ -3,7 +3,7 @@ import backgroundImage from "../assets/Footer/black.gif";
 import logoheading from "../assets/Footer/heading.svg";
 import handIcon from "../assets/Footer/hand1.svg";
 import oldBadge from "../assets/Footer/old.svg";
-import Line1 from "../assets/Footer/Line1.svg";
+import Line1 from "../assets/Footer/line1.svg";
 import face from "../assets/Footer/face.jpg";
 import line2 from "../assets/Footer/line2.svg";
 import produced from "../assets/Footer/produced.svg";

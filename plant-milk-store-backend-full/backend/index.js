@@ -152,7 +152,7 @@ io.on("connection", (socket) => {
   socket.on("trackOrder", (orderId) => {
     if (orderId) socket.join(String(orderId));
   });
-  socket.on("disconnect", () => {});
+  socket.on("disconnect", () => { });
 });
 setInterval(cleanupRateLimit, 10 * 60 * 1000).unref();
 export { io, app, server };

@@ -1,13 +1,8 @@
 import crypto from "crypto";
-import Razorpay from "razorpay";
 import { Payment } from "../models/payment.model.js";
 import { Order } from "../models/order.model.js";
 import { Refund } from "../models/refund.model.js";
-const getRazorpay = () =>
-  new Razorpay({
-    key_id: process.env.RAZORPAY_API_KEY,
-    key_secret: process.env.RAZORPAY_API_SECRET,
-  });
+import { getRazorpayClient } from "../config/razorpay.config.js";
 export const webhook = async (req, res) => {
   try {
     const signature = req.headers["x-razorpay-signature"];
@@ -83,7 +78,7 @@ export const processRefund = async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: "No payment attached" });
-    const r = await getRazorpay().payments.refund(refund.paymentId, {
+    const r = await getRazorpayClient().payments.refund(refund.paymentId, {
       amount: Math.round(refund.amount * 100),
     });
     refund.razorpayRefundId = r.id;
@@ -96,6 +91,6 @@ export const processRefund = async (req, res) => {
     });
     res.json({ success: true, refund });
   } catch (e) {
-    res.status(400).json({ success: false, message: e.message });
+    res.status(e.status || 400).json({ success: false, message: e.message });
   }
 };

@@ -4,7 +4,7 @@ import faqsheading from "../assets/Footer/faqsheading.svg";
 import { useState } from "react";
 import Footer from "@/components/Footer";
 import pin from "../assets/Footer/pin.svg";
-import faq from "../assets/Footer/faq.svg";
+import faq from "../assets/Footer/Faq.svg";
 import stuff from "../assets/Footer/stuff.jpg";
 import things from "../assets/Footer/things.jpg";
 import oatlywho from "../assets/Footer/oatlywho.jpg";

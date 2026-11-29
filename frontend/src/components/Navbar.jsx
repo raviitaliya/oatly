@@ -13,6 +13,8 @@ import { Toaster, toast } from "sonner";
 import Cart from "./Cart";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell } from "lucide-react";
+import profileGif from "@/assets/gif/discord-avatar.gif";
+
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -101,7 +103,7 @@ const Navbar = () => {
     ],
   };
 
-  const profileGif = "/src/assets/gif/discord-avatar.gif";
+
   return (
     <nav
       className={`flex ${
