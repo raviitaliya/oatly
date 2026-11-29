@@ -13,8 +13,7 @@ import { Toaster, toast } from "sonner";
 import Cart from "./Cart";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell } from "lucide-react";
-import profileGif from "@/assets/gif/discord-avatar.gif";
-
+import profileGif from "../assets/gif/discord-avatar.gif";
 import {
   DropdownMenu,
   DropdownMenuContent,
