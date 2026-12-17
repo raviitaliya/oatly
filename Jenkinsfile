@@ -34,7 +34,7 @@ pipeline {
             error('DEPLOY_TO_K8S requires PUSH_IMAGES.')
           }
           if ((params.PUSH_IMAGES || params.DEPLOY_TO_K8S) &&
-              (!params.IMAGE_NAMESPACE?.trim() || params.IMAGE_NAMESPACE == 'YOUR_DOCKERHUB_USER')) {
+              (!params.IMAGE_NAMESPACE?.trim() || params.IMAGE_NAMESPACE == 'kenilgondaliya')) {
             error('Set IMAGE_NAMESPACE to your Docker Hub username or organization.')
           }
           if (params.DEPLOY_TO_K8S && env.BRANCH_NAME != 'main') {
